@@ -52,6 +52,9 @@ export const InviteEmail = ({
           Se o botão não funcionar, copie e cole este link no navegador:
         </Text>
         <Text style={linkBreak}>{confirmationUrl}</Text>
+        <Text style={{ fontSize: '13px', color: '#6B5D58', lineHeight: '1.5', margin: '24px 0 0' }} lang="en">
+          <strong>English:</strong> You’ve been invited to IGLU, a home for your makeup collection. Tap the button above to accept.
+        </Text>
         <Hr style={divider} />
         <Text style={footer}>
           Se você não esperava este convite, pode ignorar este e-mail com

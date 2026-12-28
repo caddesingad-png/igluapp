@@ -8,6 +8,8 @@ import { Input } from "@/components/ui/input";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
+import { errorMessage, removePhoto } from "@/lib/api";
+import { t, tn } from "@/lib/i18n";
 
 interface Product {
   id: string;
@@ -52,6 +54,8 @@ const SetForm = () => {
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [loadingSet, setLoadingSet] = useState(isEdit);
+  const savedPhoto = useRef<string | null>(null);
 
   const [myProducts, setMyProducts] = useState<Product[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -69,83 +73,73 @@ const SetForm = () => {
       .order("name")
       .then(({ data }: any) => setMyProducts(data ?? []));
 
-    if (isEdit && id) {
-      (supabase.from("sets" as any) as any)
-        .select("name, occasion, photo_url, is_public")
-        .eq("id", id)
-        .single()
-        .then(({ data }: any) => {
-          if (data) {
-            setName(data.name);
-            setOccasion(data.occasion ?? "");
-            setIsPublic(data.is_public);
-            setPhotoUrl(data.photo_url);
-          }
+    if (!isEdit || !id) return;
+    let cancelled = false;
+    void (async () => {
+      const [setRes, productsRes, layersRes] = await Promise.all([
+        (supabase.from("sets" as any) as any).select("name, occasion, photo_url, is_public").eq("id", id).eq("user_id", user.id).maybeSingle(),
+        (supabase.from("set_products" as any) as any).select("product_id").eq("set_id", id),
+        (supabase.from("set_layers" as any) as any).select("*").eq("set_id", id),
+      ]);
+      if (cancelled) return;
+      const error = setRes.error ?? productsRes.error ?? layersRes.error;
+      if (error || !setRes.data) {
+        // Sem todos os dados, salvar apagaria os produtos do SET.
+        toast({ title: error ? errorMessage(error) : t("SET não encontrado"), variant: "destructive" });
+        navigate("/sets", { replace: true });
+        return;
+      }
+      setName(setRes.data.name);
+      setOccasion(setRes.data.occasion ?? "");
+      setIsPublic(setRes.data.is_public);
+      setPhotoUrl(setRes.data.photo_url);
+      savedPhoto.current = setRes.data.photo_url;
+      const ids = new Set<string>(productsRes.data.map((r: any) => r.product_id));
+      setSelectedIds(ids);
+      if (layersRes.data.length > 0) {
+        setLayersSectionOpen(true);
+        setLayers((prev) => {
+          const next = { ...prev };
+          layersRes.data.forEach((row: any) => {
+            // Ignora produtos que já foram excluídos da biblioteca.
+            const product_ids = (row.product_ids ?? []).filter((p: string) => ids.has(p));
+            next[row.layer_order] = { product_ids, note: row.note ?? "", expanded: product_ids.length > 0 || !!row.note };
+          });
+          return next;
         });
-
-      (supabase.from("set_products" as any) as any)
-        .select("product_id")
-        .eq("set_id", id)
-        .then(({ data }: any) => {
-          if (data) setSelectedIds(new Set(data.map((r: any) => r.product_id)));
-        });
-
-      (supabase.from("set_layers" as any) as any)
-        .select("*")
-        .eq("set_id", id)
-        .then(({ data }: any) => {
-          if (data && data.length > 0) {
-            setLayersSectionOpen(true);
-            setLayers((prev) => {
-              const next = { ...prev };
-              data.forEach((row: any) => {
-                next[row.layer_order] = {
-                  product_ids: row.product_ids ?? [],
-                  note: row.note ?? "",
-                  expanded: (row.product_ids?.length ?? 0) > 0 || !!row.note,
-                };
-              });
-              return next;
-            });
-          }
-        });
-    }
-  }, [user, id, isEdit]);
+      }
+      setLoadingSet(false);
+    })();
+    return () => { cancelled = true; };
+  }, [user, id, isEdit, navigate, toast]);
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !user) return;
+    e.target.value = "";
     setUploadingPhoto(true);
-    const compressed = await compressImage(file);
-    const path = `sets/${user.id}/${Date.now()}.jpg`;
-    const { error } = await supabase.storage.from("product-photos").upload(path, compressed, { upsert: true });
-    if (!error) {
-      const { data } = supabase.storage.from("product-photos").getPublicUrl(path);
-      setPhotoUrl(data.publicUrl);
-    } else {
-      toast({ title: "Erro ao subir foto", variant: "destructive" });
+    try {
+      const compressed = await compressImage(file);
+      const path = `sets/${user.id}/${crypto.randomUUID()}.${compressed.type === "image/webp" ? "webp" : "jpg"}`;
+      const { error } = await supabase.storage.from("product-photos").upload(path, compressed, { contentType: compressed.type });
+      if (error) throw error;
+      setPhotoUrl(supabase.storage.from("product-photos").getPublicUrl(path).data.publicUrl);
+    } catch {
+      toast({ title: t("Erro ao subir foto"), variant: "destructive" });
     }
     setUploadingPhoto(false);
   };
 
   const toggleProduct = (pid: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(pid)) {
-        next.delete(pid);
-        // Remove from all layers when deselecting a product
-        setLayers((prevL) => {
-          const nl = { ...prevL };
-          PREDEFINED_LAYERS.forEach(({ order }) => {
-            nl[order] = { ...nl[order], product_ids: nl[order].product_ids.filter((x) => x !== pid) };
-          });
-          return nl;
-        });
-      } else {
-        next.add(pid);
-      }
-      return next;
-    });
+    const removing = selectedIds.has(pid);
+    const next = new Set(selectedIds);
+    if (removing) next.delete(pid); else next.add(pid);
+    setSelectedIds(next);
+    if (removing) {
+      setLayers((prev) => Object.fromEntries(
+        Object.entries(prev).map(([order, l]) => [order, { ...l, product_ids: l.product_ids.filter((x) => x !== pid) }]),
+      ));
+    }
   };
 
   const updateLayerNote = (order: number, note: string) => {
@@ -165,49 +159,45 @@ const SetForm = () => {
   };
 
   const handleSave = async () => {
-    if (!name.trim() || !user) return;
+    if (!name.trim() || !user || saving || uploadingPhoto) return;
     setSaving(true);
+    const sets = () => supabase.from("sets" as any) as any;
+    const links = () => supabase.from("set_products" as any) as any;
+    const layerTable = () => supabase.from("set_layers" as any) as any;
+    const must = (res: any) => { if (res.error) throw res.error; return res.data; };
+    const payload = { name: name.trim(), occasion: occasion.trim() || null, photo_url: photoUrl, is_public: isPublic };
+    let createdId: string | null = null;
 
-    let setId = id;
+    try {
+      let setId = id;
+      if (isEdit) must(await sets().update(payload).eq("id", id));
+      else setId = createdId = must(await sets().insert({ user_id: user.id, ...payload }).select("id").single()).id;
 
-    if (isEdit && id) {
-      await (supabase.from("sets" as any) as any)
-        .update({ name: name.trim(), occasion: occasion.trim() || null, photo_url: photoUrl, is_public: isPublic })
-        .eq("id", id);
-      await (supabase.from("set_products" as any) as any).delete().eq("set_id", id);
-    } else {
-      const { data } = await (supabase.from("sets" as any) as any)
-        .insert({ user_id: user.id, name: name.trim(), occasion: occasion.trim() || null, photo_url: photoUrl, is_public: isPublic })
-        .select("id")
-        .single();
-      setId = data?.id;
+      // Só mexe no que mudou, e inclui antes de remover: uma queda de rede não esvazia o SET.
+      const current: string[] = must(await links().select("product_id").eq("set_id", setId)).map((r: any) => r.product_id);
+      const added = [...selectedIds].filter((p) => !current.includes(p));
+      const removed = current.filter((p) => !selectedIds.has(p));
+      if (added.length) must(await links().insert(added.map((product_id) => ({ set_id: setId, product_id, user_id: user.id }))));
+      if (removed.length) must(await links().delete().eq("set_id", setId).in("product_id", removed));
+
+      const rows = PREDEFINED_LAYERS.map(({ order, name: layer_name, icon }) => ({
+        set_id: setId, layer_order: order, layer_name, layer_icon: icon,
+        product_ids: layers[order].product_ids, note: layers[order].note.trim() || null,
+      }));
+      const filled = rows.filter((r) => r.product_ids.length > 0 || r.note);
+      const empty = rows.filter((r) => !filled.includes(r)).map((r) => r.layer_order);
+      if (filled.length) must(await layerTable().upsert(filled, { onConflict: "set_id,layer_order" }));
+      if (isEdit && empty.length) must(await layerTable().delete().eq("set_id", setId).in("layer_order", empty));
+
+      if (savedPhoto.current && savedPhoto.current !== photoUrl) void removePhoto(savedPhoto.current);
+      toast({ title: isEdit ? t("Set atualizado!") : t("Set criado!") });
+      navigate("/sets", { replace: true });
+    } catch (error) {
+      // Desfaz um SET criado pela metade, para a nova tentativa não duplicar.
+      if (createdId) await sets().delete().eq("id", createdId);
+      toast({ title: errorMessage(error, "Não foi possível salvar o SET. Tente novamente."), variant: "destructive" });
+      setSaving(false);
     }
-
-    if (setId && selectedIds.size > 0) {
-      const rows = [...selectedIds].map((pid) => ({ set_id: setId, product_id: pid, user_id: user.id }));
-      await (supabase.from("set_products" as any) as any).insert(rows);
-    }
-
-    if (setId) {
-      await (supabase.from("set_layers" as any) as any).delete().eq("set_id", setId);
-      const layerRows = PREDEFINED_LAYERS
-        .map(({ order, name: lName, icon }) => ({
-          set_id: setId,
-          layer_order: order,
-          layer_name: lName,
-          layer_icon: icon,
-          product_ids: layers[order].product_ids,
-          note: layers[order].note.trim() || null,
-        }))
-        .filter((r) => r.product_ids.length > 0 || r.note);
-      if (layerRows.length > 0) {
-        await (supabase.from("set_layers" as any) as any).insert(layerRows);
-      }
-    }
-
-    setSaving(false);
-    toast({ title: isEdit ? "Set atualizado!" : "Set criado!" });
-    navigate("/sets");
   };
 
   const filtered = myProducts.filter(
@@ -224,22 +214,22 @@ const SetForm = () => {
   ).length;
 
   return (
-    <div className="min-h-dvh bg-background" style={{ paddingBottom: "calc(5rem + env(safe-area-inset-bottom, 20px) + 60px)" }}>
-      <header className="sticky top-0 z-40 glass-header " style={{ height: "calc(56px + env(safe-area-inset-top))", paddingTop: "env(safe-area-inset-top)" }}>
+    <div className="min-h-dvh bg-background" style={{ paddingBottom: "calc(5rem + var(--sab) + 60px)" }}>
+      <header className="sticky top-0 z-40 glass-header " style={{ height: "calc(56px + var(--sat))", paddingTop: "var(--sat)" }}>
         <div className="flex items-center justify-between max-w-lg mx-auto px-4 h-full">
-          <button onClick={() => navigate("/sets")} className="w-8 h-8 flex items-center justify-center text-foreground">
+          <button aria-label={t("Voltar")} onClick={() => navigate("/sets")} className="w-11 h-11 -ml-2 flex items-center justify-center text-foreground">
             <ArrowLeft className="w-[20px] h-[20px]" strokeWidth={1.5} />
           </button>
           <h1 className="font-display text-[18px] font-normal text-foreground">
-            {isEdit ? "Editar set" : "Novo set"}
+            {isEdit ? t("Editar set") : t("Novo set")}
           </h1>
           <Button
             size="sm"
             className="h-8 px-4 text-[12px]"
             onClick={handleSave}
-            disabled={!name.trim() || saving}
+            disabled={!name.trim() || saving || uploadingPhoto || loadingSet}
           >
-            {saving ? "Salvando…" : "Salvar"}
+            {saving ? t("Salvando…") : t("Salvar")}
           </Button>
         </div>
       </header>
@@ -252,16 +242,17 @@ const SetForm = () => {
             onClick={() => photoRef.current?.click()}
           >
             {photoUrl ? (
-              <ShimmerImage src={photoUrl} alt="Set cover" className="w-full h-full object-contain" />
+              <ShimmerImage src={photoUrl} alt={t("Foto")} className="w-full h-full object-contain" />
             ) : (
               <div className="flex flex-col items-center gap-2 text-muted-foreground">
                 <Camera className="w-7 h-7" strokeWidth={1.5} />
-                <span className="font-body text-[11px] text-center">{uploadingPhoto ? "Enviando…" : "Adicionar foto"}</span>
+                <span className="font-body text-[11px] text-center">{uploadingPhoto ? t("Enviando…") : t("Adicionar foto")}</span>
               </div>
             )}
             {photoUrl && (
               <button
-                className="absolute top-2 right-2 w-6 h-6 rounded-full bg-background/90 flex items-center justify-center"
+                aria-label={t("Remover foto")}
+                className="absolute top-2 right-2 w-8 h-8 rounded-full bg-background/90 flex items-center justify-center"
                 onClick={(e) => { e.stopPropagation(); setPhotoUrl(null); }}
               >
                 <X className="w-3 h-3 text-foreground" />
@@ -273,26 +264,33 @@ const SetForm = () => {
 
         {/* Name */}
         <div>
-          <label className="label-overline block mb-2">Nome do set *</label>
+          <label className="label-overline block mb-2">{t("Nome do set *")}</label>
           <Input
-            placeholder="ex: Look de verão para date"
+            placeholder={t("ex: Look de verão para date")}
             value={name}
             onChange={(e) => setName(e.target.value)}
+            maxLength={80}
           />
         </div>
 
         {/* Occasion */}
         <div>
-          <label className="label-overline block mb-2">Ocasião</label>
+          <label className="label-overline block mb-2">{t("Ocasião")}</label>
           <Input
-            placeholder="ex: Date, Trabalho, Festival…"
+            placeholder={t("ex: Date, Trabalho, Festival…")}
             value={occasion}
             onChange={(e) => setOccasion(e.target.value)}
+            maxLength={60}
           />
         </div>
 
         {/* Visibility toggle */}
         <div
+          role="switch"
+          aria-checked={isPublic}
+          aria-label={t("Público")}
+          tabIndex={0}
+          onKeyDown={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); setIsPublic((v) => !v); } }}
           className="flex items-center justify-between rounded-xl border border-border bg-card px-4 py-3 cursor-pointer select-none"
           style={{ boxShadow: "0 1px 3px rgba(26,23,20,0.06)" }}
           onClick={() => setIsPublic((v) => !v)}
@@ -304,9 +302,9 @@ const SetForm = () => {
               <Lock className="w-4 h-4 text-muted-foreground" strokeWidth={1.5} />
             )}
             <div>
-              <p className="font-body font-medium text-[13px] text-foreground">{isPublic ? "Público" : "Privado"}</p>
+              <p className="font-body font-medium text-[13px] text-foreground">{isPublic ? t("Público") : t("Privado")}</p>
               <p className="font-body font-light text-[11px] text-muted-foreground">
-                {isPublic ? "Qualquer pessoa com o link pode ver" : "Apenas você pode ver este set"}
+                {isPublic ? t("Aparece em Descobrir e para quem tiver o link") : t("Apenas você pode ver este set")}
               </p>
             </div>
           </div>
@@ -324,17 +322,17 @@ const SetForm = () => {
         {/* Product picker */}
         <div>
           <p className="font-display text-[16px] font-normal text-foreground mb-3">
-            Produtos <span className="font-body font-light text-[13px] text-muted-foreground">({selectedIds.size} selecionado{selectedIds.size !== 1 ? "s" : ""})</span>
+            {t("Produtos")}{" "}<span className="font-body font-light text-[13px] text-muted-foreground">({tn(selectedIds.size, "{n} selecionado", "{n} selecionados")})</span>
           </p>
           <input
-            placeholder="Buscar produtos…"
+            placeholder={t("Buscar produtos…")}
             value={productSearch}
             onChange={(e) => setProductSearch(e.target.value)}
             className="w-full h-[44px] px-3 rounded-md border border-border bg-card font-body text-[14px] text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-primary transition-colors mb-2"
           />
           <div className="rounded-xl border border-border bg-card divide-y divide-border overflow-hidden" style={{ boxShadow: "0 1px 3px rgba(26,23,20,0.06)" }}>
             {filtered.length === 0 && (
-              <p className="font-body font-light text-[13px] text-muted-foreground px-4 py-4">Nenhum produto encontrado.</p>
+              <p className="font-body font-light text-[13px] text-muted-foreground px-4 py-4">{t("Nenhum produto encontrado.")}</p>
             )}
             {filtered.map((p) => {
               const selected = selectedIds.has(p.id);
@@ -379,16 +377,16 @@ const SetForm = () => {
           >
             <div className="flex flex-col items-start gap-0.5 text-left">
               <span className="font-body font-medium text-[14px] text-foreground">
-                Camadas{" "}
-                <span className="font-normal text-[13px] text-muted-foreground">(opcional)</span>
+                {t("Camadas")}{" "}
+                <span className="font-normal text-[13px] text-muted-foreground">{t("(opcional)")}</span>
                 {!layersSectionOpen && filledLayersCount > 0 && (
                   <span className="font-normal text-[12px] text-primary ml-1.5">
-                    · {filledLayersCount} adicionada{filledLayersCount !== 1 ? "s" : ""}
+                    · {tn(filledLayersCount, "{n} adicionada", "{n} adicionadas")}
                   </span>
                 )}
               </span>
               <span className="font-body font-light text-[12px] italic text-muted-foreground">
-                Registre e documente sua técnica
+                {t("Registre e documente sua técnica")}
               </span>
             </div>
             <ChevronDown
@@ -430,11 +428,11 @@ const SetForm = () => {
                       >
                         <span className="text-[18px] leading-none shrink-0">{layer.icon}</span>
                         <div className="flex-1 min-w-0">
-                          <p className="font-body font-medium text-[13px] text-foreground">{layer.name}</p>
+                          <p className="font-body font-medium text-[13px] text-foreground">{t(layer.name)}</p>
                           {state.product_ids.length > 0 && (
                             <p className="font-body font-light text-[11px] text-muted-foreground">
-                              {state.product_ids.length} produto{state.product_ids.length !== 1 ? "s" : ""}
-                              {state.note.trim() && " · nota"}
+                              {tn(state.product_ids.length, "{n} produto", "{n} produtos")}
+                              {state.note.trim() && ` · ${t("nota")}`}
                             </p>
                           )}
                         </div>
@@ -481,9 +479,9 @@ const SetForm = () => {
                             disabled={selectedIds.size === 0}
                           >
                             <Link2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-                            {state.product_ids.length > 0 ? "Editar produtos" : "Vincular produto"}
+                            {state.product_ids.length > 0 ? t("Editar produtos") : t("Vincular produto")}
                             {selectedIds.size === 0 && (
-                              <span className="text-muted-foreground/50 ml-1">(selecione produtos acima)</span>
+                              <span className="text-muted-foreground/50 ml-1">{t("(selecione produtos acima)")}</span>
                             )}
                           </button>
 
@@ -491,7 +489,7 @@ const SetForm = () => {
                           <input
                             type="text"
                             maxLength={200}
-                            placeholder="Adicione uma dica ou técnica..."
+                            placeholder={t("Adicione uma dica ou técnica...")}
                             value={state.note}
                             onChange={(e) => updateLayerNote(layer.order, e.target.value)}
                             className="w-full h-[38px] px-3 rounded-md border border-border bg-background font-body text-[13px] text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-primary transition-colors"
@@ -510,15 +508,15 @@ const SetForm = () => {
       {/* Bottom sheet: link products to layer */}
       {linkingLayer !== null && (
         <div className="fixed inset-0 z-50 flex flex-col justify-end">
-          <div className="absolute inset-0 bg-foreground/20" onClick={() => setLinkingLayer(null)} />
-          <div className="relative bg-background rounded-t-2xl flex flex-col" style={{ boxShadow: "0 -4px 20px rgba(26,23,20,0.12)", maxHeight: "calc(70vh - env(safe-area-inset-bottom, 0px))" }}>
+          <div data-overlay className="absolute inset-0 bg-foreground/20" onClick={() => setLinkingLayer(null)} />
+          <div className="relative bg-background rounded-t-2xl flex flex-col" style={{ boxShadow: "0 -4px 20px rgba(26,23,20,0.12)", maxHeight: "calc(70vh - var(--sab))" }}>
             <div className="flex justify-center pt-3 pb-1">
               <div className="w-10 h-1 rounded-full bg-border" />
             </div>
             <div className="flex items-center justify-between px-6 py-3 border-b border-border">
               <div className="flex items-center gap-2">
                 <span className="text-[20px]">{linkingLayerObj?.icon}</span>
-                <p className="font-body font-medium text-[14px] text-foreground">{linkingLayerObj?.name}</p>
+                <p className="font-body font-medium text-[14px] text-foreground">{linkingLayerObj && t(linkingLayerObj.name)}</p>
               </div>
               <button onClick={() => setLinkingLayer(null)} className="w-7 h-7 flex items-center justify-center text-muted-foreground">
                 <X className="w-4 h-4" strokeWidth={1.5} />
@@ -527,7 +525,7 @@ const SetForm = () => {
             <div className="overflow-y-auto flex-1 divide-y divide-border">
               {linkableProducts.length === 0 && (
                 <p className="font-body font-light text-[13px] text-muted-foreground px-6 py-6 text-center">
-                  Selecione produtos no set primeiro.
+                  {t("Selecione produtos no set primeiro.")}
                 </p>
               )}
               {linkableProducts.map((p) => {
@@ -562,9 +560,9 @@ const SetForm = () => {
                 );
               })}
             </div>
-            <div className="px-6 pt-4 border-t border-border" style={{ paddingBottom: "calc(1rem + env(safe-area-inset-bottom, 16px) + 60px)" }}>
+            <div className="px-6 pt-4 border-t border-border" style={{ paddingBottom: "calc(1rem + var(--sab) + 60px)" }}>
               <Button className="w-full" onClick={() => setLinkingLayer(null)}>
-                Confirmar
+                {t("Confirmar")}
               </Button>
             </div>
           </div>

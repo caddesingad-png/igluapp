@@ -1,121 +1,42 @@
-import { Link } from "react-router-dom";
-import { ArrowLeft } from "lucide-react";
-import igluLogo from "@/assets/iglu-logo.svg";
+import LegalPage, { type LegalSection } from "@/components/LegalPage";
+import { LEGAL_NAME, PRIVACY_EMAIL } from "@/lib/contact";
+import { language, t } from "@/lib/i18n";
 
-const LegalShell = ({ title, updatedAt, children }: { title: string; updatedAt: string; children: React.ReactNode }) => (
-  <div className="min-h-dvh bg-background">
-    <header className="sticky top-0 z-10 glass-header safe-top">
-      <div className="max-w-2xl mx-auto px-5 h-14 flex items-center gap-3">
-        <Link to="/" className="p-2 -ml-2 rounded-md hover:bg-muted">
-          <ArrowLeft className="w-4 h-4" />
-        </Link>
-        <img
-          src={igluLogo}
-          alt="IGLU"
-          className="h-5"
-          style={{ filter: "brightness(0) saturate(100%) invert(10%) sepia(8%) saturate(800%) hue-rotate(340deg) brightness(90%) contrast(90%)" }}
-        />
-      </div>
-    </header>
-    <main className="max-w-2xl mx-auto px-5 py-10">
-      <h1 className="font-display text-[28px] text-foreground mb-1">{title}</h1>
-      <p className="font-body text-[12px] text-muted-foreground uppercase tracking-[0.12em] mb-8">
-        Atualizado em {updatedAt}
-      </p>
-      <div className="font-body text-[14px] text-foreground/90 leading-relaxed [&_h2]:font-display [&_h2]:text-[18px] [&_h2]:text-foreground [&_h2]:mt-8 [&_h2]:mb-3 [&_h2]:font-normal [&_p]:mb-4 [&_ul]:mb-4 [&_ul]:pl-5 [&_ul]:list-disc [&_li]:mb-1.5 [&_a]:text-foreground [&_a]:underline">
-        {children}
-      </div>
-    </main>
-  </div>
-);
+const mail = <a href={`mailto:${PRIVACY_EMAIL}`}>{PRIVACY_EMAIL}</a>;
 
-const Privacy = () => (
-  <LegalShell title="Política de Privacidade" updatedAt="17 de junho de 2026">
-    <p>
-      Sua privacidade é prioridade no IGLU. Esta Política explica quais dados coletamos,
-      como usamos e quais são seus direitos, em conformidade com a Lei Geral de Proteção
-      de Dados (LGPD — Lei nº 13.709/2018).
-    </p>
+const pt: LegalSection[] = [
+  { body: <p>Esta Política explica quais dados o IGLU usa, por quê e como você controla isso. Ela segue a LGPD (Brasil) e o GDPR (União Europeia e Reino Unido).</p> },
+  { title: "1. Quem é responsável", body: <p>{LEGAL_NAME || "A equipe do aplicativo IGLU"} é a controladora dos dados. Fale com a pessoa encarregada em {mail}.</p> },
+  { title: "2. Dados que coletamos", body: <ul><li><strong>Conta:</strong> e-mail e senha (guardada de forma cifrada). Com Google ou Apple, recebemos seu e-mail e nome.</li><li><strong>Perfil (opcional):</strong> nome de exibição, foto e bio.</li><li><strong>Conteúdo:</strong> produtos, fotos, preços, anotações, compras, orçamento, SETs, curtidas e pessoas que você segue ou bloqueia.</li><li><strong>Técnicos:</strong> endereço IP e registros de acesso, para segurança.</li></ul> },
+  { title: "3. Para que usamos", body: <ul><li>Fazer o aplicativo funcionar (execução do contrato).</li><li>Segurança, moderação e prevenção de abuso (interesse legítimo).</li><li>Identificar produtos e gerar reviews com IA (seu consentimento, pedido antes do primeiro uso).</li><li>Enviar e-mails de confirmação de conta e recuperação de senha.</li></ul> },
+  { title: "3.1. O que não fazemos", body: <p>Não vendemos seus dados, não exibimos anúncios e não rastreamos você em outros aplicativos ou sites.</p> },
+  { title: "4. Com quem compartilhamos", body: <ul><li><strong>Supabase e Lovable:</strong> hospedagem, banco de dados, login e envio de e-mails.</li><li><strong>Google (Gemini):</strong> ao usar a IA, recebe a foto do produto e, nas reviews, os nomes, marcas, categorias e preços da sua coleção. Não enviamos seu nome nem seu e-mail.</li><li><strong>Open Beauty Facts:</strong> ao escanear, recebe o número do código de barras.</li><li><strong>Outras pessoas:</strong> SETs públicos mostram nome do SET, ocasião, foto, dicas e o nome, marca, categoria e foto dos produtos, além do seu nome, foto e bio. Preços, compras e notas nunca aparecem.</li></ul> },
+  { title: "5. Transferência internacional", body: <p>Esses fornecedores podem processar dados fora do seu país, com as garantias contratuais exigidas pela LGPD e pelo GDPR.</p> },
+  { title: "6. Câmera e fotos", body: <p>Usamos a câmera e as fotos só quando você escolhe escanear ou adicionar uma imagem. A localização gravada na foto é removida antes do envio.</p> },
+  { title: "7. Armazenamento no aparelho", body: <p>Guardamos no aparelho sua sessão, preferências e uma cópia da sua coleção para abrir mais rápido. A cópia é apagada quando você sai da conta. Não usamos cookies de publicidade.</p> },
+  { title: "8. Por quanto tempo guardamos", body: <p>Enquanto a conta existir. Ao excluir a conta, o acesso e o conteúdo público somem na hora, e todos os dados são apagados em definitivo em até 30 dias. Cópias de segurança dos fornecedores expiram depois disso.</p> },
+  { title: "9. Seus direitos", body: <><p>Você pode acessar, corrigir, exportar e excluir seus dados, retirar o consentimento, se opor a usos e reclamar à autoridade do seu país (no Brasil, a ANPD).</p><ul><li>Corrigir: no perfil.</li><li>Excluir: em Perfil &gt; Configurações &gt; Excluir minha conta, ou pela página <a href="/excluir-conta">excluir conta</a>.</li><li>Demais pedidos: {mail}. Respondemos em até 15 dias.</li></ul></> },
+  { title: "10. Segurança", body: <p>As conexões são criptografadas e cada conta só acessa os próprios dados privados.</p> },
+  { title: "11. Menores de idade", body: <p>O IGLU não é destinado a menores de 13 anos. Se soubermos de uma conta assim, ela será excluída.</p> },
+  { title: "12. Alterações", body: <p>Mudanças importantes serão avisadas no aplicativo ou por e-mail antes de valerem.</p> },
+];
 
-    <h2>1. Quem somos</h2>
-    <p>
-      IGLU é controlado pela equipe responsável pelo aplicativo de mesmo nome. Para
-      qualquer assunto relacionado a esta Política, escreva para{" "}
-      <a href="mailto:privacidade@igluapp.com">privacidade@igluapp.com</a>.
-    </p>
+const en: LegalSection[] = [
+  { body: <p>This Policy explains which data IGLU uses, why, and how you control it. It follows the LGPD (Brazil) and the GDPR (European Union and United Kingdom).</p> },
+  { title: "1. Who is responsible", body: <p>{LEGAL_NAME || "The IGLU app team"} is the data controller. Contact our data protection officer at {mail}.</p> },
+  { title: "2. Data we collect", body: <ul><li><strong>Account:</strong> email and password (stored hashed). With Google or Apple, we receive your email and name.</li><li><strong>Profile (optional):</strong> display name, photo and bio.</li><li><strong>Content:</strong> products, photos, prices, notes, purchases, budget, SETs, likes and people you follow or block.</li><li><strong>Technical:</strong> IP address and access logs, for security.</li></ul> },
+  { title: "3. How we use it", body: <ul><li>To make the app work (performance of the contract).</li><li>Security, moderation and abuse prevention (legitimate interest).</li><li>To identify products and generate reviews with AI (your consent, requested before first use).</li><li>To send account confirmation and password recovery emails.</li></ul> },
+  { title: "3.1. What we do not do", body: <p>We do not sell your data, show ads or track you across other apps or websites.</p> },
+  { title: "4. Who we share it with", body: <ul><li><strong>Supabase and Lovable:</strong> hosting, database, sign-in and email delivery.</li><li><strong>Google (Gemini):</strong> when you use AI, it receives the product photo and, for reviews, the names, brands, categories and prices in your collection. We do not send your name or email.</li><li><strong>Open Beauty Facts:</strong> when you scan, it receives the barcode number.</li><li><strong>Other people:</strong> public SETs show the SET name, occasion, photo, tips and the name, brand, category and photo of the products, plus your name, photo and bio. Prices, purchases and notes are never shown.</li></ul> },
+  { title: "5. International transfers", body: <p>These providers may process data outside your country, under the contractual safeguards required by the LGPD and the GDPR.</p> },
+  { title: "6. Camera and photos", body: <p>We use the camera and photos only when you choose to scan or add an image. Any location stored in the photo is removed before upload.</p> },
+  { title: "7. Storage on your device", body: <p>We keep your session, preferences and a copy of your collection on the device so the app opens faster. The copy is erased when you sign out. We do not use advertising cookies.</p> },
+  { title: "8. How long we keep it", body: <p>For as long as your account exists. When you delete it, access and public content disappear immediately and all data is permanently erased within 30 days. Our providers' backups expire after that.</p> },
+  { title: "9. Your rights", body: <><p>You can access, correct, export and delete your data, withdraw consent, object to uses and complain to your country's authority.</p><ul><li>Correct: in your profile.</li><li>Delete: in Profile &gt; Settings &gt; Delete my account, or on the <a href="/delete-account">delete account</a> page.</li><li>Other requests: {mail}. We reply within 15 days.</li></ul></> },
+  { title: "10. Security", body: <p>Connections are encrypted and each account can only access its own private data.</p> },
+  { title: "11. Children", body: <p>IGLU is not intended for children under 13. If we learn of such an account, it will be deleted.</p> },
+  { title: "12. Changes", body: <p>We will announce important changes in the app or by email before they take effect.</p> },
+];
 
-    <h2>2. Dados que coletamos</h2>
-    <ul>
-      <li><strong>Cadastro:</strong> e-mail e senha (criptografada). Opcionalmente, nome de exibição, foto de perfil e bio.</li>
-      <li><strong>Conteúdo:</strong> produtos, SETs, fotos, anotações, histórico de compras que você registra.</li>
-      <li><strong>Uso:</strong> dados técnicos básicos (tipo de dispositivo, idioma) para garantir o funcionamento do app.</li>
-      <li><strong>Login social:</strong> ao entrar com Google ou Apple, recebemos seu e-mail e nome público.</li>
-    </ul>
-
-    <h2>3. Como usamos seus dados</h2>
-    <ul>
-      <li>Operar o serviço (login, salvar sua coleção, exibir seus SETs).</li>
-      <li>Personalizar sua experiência (sugestões, histórico, recomendações de revisão).</li>
-      <li>Comunicar avisos importantes (confirmação de conta, recuperação de senha).</li>
-      <li>Garantir segurança e prevenir fraudes.</li>
-    </ul>
-    <p>Não vendemos seus dados. Não usamos seus dados para publicidade de terceiros.</p>
-
-    <h2>4. Compartilhamento</h2>
-    <ul>
-      <li><strong>Provedores de infraestrutura:</strong> Supabase (banco de dados, autenticação), Lovable (hospedagem).</li>
-      <li><strong>IA:</strong> ao usar identificação automática por foto ou revisão inteligente, a imagem/descrição é enviada ao Google Gemini exclusivamente para gerar a resposta.</li>
-      <li><strong>Conteúdo público:</strong> SETs que você marca como públicos ficam visíveis para outras pessoas usuárias.</li>
-    </ul>
-
-    <h2>5. Cookies e armazenamento local</h2>
-    <p>
-      Usamos armazenamento local (localStorage) apenas para manter sua sessão ativa. Não
-      utilizamos cookies de rastreamento publicitário.
-    </p>
-
-    <h2>6. Seus direitos (LGPD)</h2>
-    <p>Você pode, a qualquer momento:</p>
-    <ul>
-      <li>Acessar e corrigir seus dados pelo perfil.</li>
-      <li>Exportar seus dados (mediante solicitação por e-mail).</li>
-      <li><strong>Excluir sua conta</strong> e todos os dados associados, pelo menu de Configurações.</li>
-      <li>Revogar consentimentos e contestar tratamentos.</li>
-    </ul>
-
-    <h2>7. Retenção</h2>
-    <p>
-      Mantemos seus dados enquanto sua conta estiver ativa. Ao excluir a conta, todos os
-      dados pessoais e conteúdos são removidos definitivamente em até 30 dias, exceto quando
-      a retenção for exigida por obrigação legal.
-    </p>
-
-    <h2>8. Segurança</h2>
-    <ul>
-      <li>Senhas armazenadas com hash forte; nunca acessamos a senha em texto puro.</li>
-      <li>Bloqueio de senhas conhecidas em vazamentos públicos (HIBP).</li>
-      <li>Conexões criptografadas (HTTPS) em todas as comunicações.</li>
-      <li>Controles de acesso por linha (RLS) — você só vê seus próprios dados privados.</li>
-    </ul>
-
-    <h2>9. Crianças e adolescentes</h2>
-    <p>
-      O IGLU não é destinado a menores de 13 anos. Caso identifiquemos cadastro de menor
-      sem consentimento dos responsáveis, a conta será excluída.
-    </p>
-
-    <h2>10. Alterações</h2>
-    <p>
-      Esta Política pode ser atualizada. Mudanças significativas serão avisadas no app ou
-      por e-mail antes de entrarem em vigor.
-    </p>
-
-    <h2>11. Encarregada(o) pelo tratamento de dados (DPO)</h2>
-    <p>
-      Para dúvidas, exercício de direitos ou solicitações relacionadas à LGPD, contate{" "}
-      <a href="mailto:privacidade@igluapp.com">privacidade@igluapp.com</a>.
-    </p>
-  </LegalShell>
-);
-
+const Privacy = () => <LegalPage title={t("Política de Privacidade")} updatedAt="2026-12-28" sections={language === "pt" ? pt : en} />;
 export default Privacy;

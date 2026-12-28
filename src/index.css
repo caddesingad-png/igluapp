@@ -2,8 +2,6 @@
 @tailwind components;
 @tailwind utilities;
 
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
-
 @layer base {
   :root {
     /* ── Iglu Atelier — Warm porcelain + Rose Antique ── */
@@ -87,6 +85,12 @@
     --touch-comf: 48px;   /* Android comfortable */
     --touch-gap:  8px;    /* minimum gap between adjacent targets */
 
+    /* Áreas seguras (notch, barra de gestos). No Android o Capacitor informa por variável. */
+    --sat: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+    --sar: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+    --sab: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+    --sal: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+
     /* Bottom nav: 72px content + safe-area */
     --nav-height: 72px;
   }
@@ -151,11 +155,13 @@
 @layer base {
   * { @apply border-border; }
 
+  html { color-scheme: light; }
   html, body { background: hsl(var(--background)); }
+  html { overscroll-behavior-y: none; -webkit-text-size-adjust: 100%; }
 
   body {
     @apply text-foreground antialiased;
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    font-family: 'Plus Jakarta Sans Variable', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     font-weight: 400;
     position: relative;
     min-height: 100dvh;
@@ -181,7 +187,7 @@
 
   /* Titles use the same Plus Jakarta Sans — hierarchy via weight only */
   h1, h2, h3, h4, h5, h6 {
-    font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+    font-family: 'Plus Jakarta Sans Variable', system-ui, sans-serif;
     letter-spacing: -0.02em;
     font-weight: 700;
     color: hsl(var(--foreground));
@@ -283,16 +289,20 @@
   .no-scrollbar::-webkit-scrollbar { display: none; }
   .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
-  .safe-top    { padding-top: env(safe-area-inset-top); }
-  .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+  .safe-top    { padding-top: var(--sat); }
+  .safe-bottom { padding-bottom: var(--sab); }
   .safe-x {
-    padding-left: env(safe-area-inset-left);
-    padding-right: env(safe-area-inset-right);
+    padding-left: var(--sal);
+    padding-right: var(--sar);
+  }
+  /* Telas centralizadas: margem própria + área segura (px-6 com safe-x zerava a margem). */
+  .screen-pad {
+    padding: calc(2.5rem + var(--sat)) calc(1.5rem + var(--sar)) calc(2.5rem + var(--sab)) calc(1.5rem + var(--sal));
   }
   .min-h-dvh { min-height: 100dvh; }
 
   /* Reserve space for the fixed BottomNav (72px + safe-area-inset-bottom). */
-  .pb-nav { padding-bottom: calc(var(--nav-height) + env(safe-area-inset-bottom) + 8px); }
+  .pb-nav { padding-bottom: calc(var(--nav-height) + var(--sab) + 8px); }
 
   /* ── Touch target utilities ── */
   /* Forces a ≥44px hit area without changing visible size of the child. */
@@ -353,12 +363,12 @@
     font-family: Roboto, 'Roboto Flex', system-ui, sans-serif;
   }
   html[data-platform="web"] .font-system {
-    font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+    font-family: 'Plus Jakarta Sans Variable', system-ui, sans-serif;
   }
 
   /* Font helpers — single family, hierarchy by weight */
-  .font-display { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; letter-spacing: -0.02em; }
-  .font-body    { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }
+  .font-display { font-family: 'Plus Jakarta Sans Variable', system-ui, sans-serif; letter-spacing: -0.02em; }
+  .font-body    { font-family: 'Plus Jakarta Sans Variable', system-ui, sans-serif; }
   .font-tabular { font-feature-settings: "tnum" 1, "lnum" 1; }
 
   /* Typographic roles */

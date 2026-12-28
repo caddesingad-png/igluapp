@@ -18,15 +18,15 @@ const supportsWebP = (() => {
 
 export async function compressImage(
   file: File,
-  maxDimension = 1200,
-  quality = 0.82
+  { maxDimension = 1200, quality = 0.82, jpeg = false } = {}
 ): Promise<File> {
-  if (!file.type.startsWith("image/")) return file;
+  const outputType = supportsWebP && !jpeg ? "image/webp" : "image/jpeg";
+  const outputExt = outputType === "image/webp" ? ".webp" : ".jpg";
 
-  const outputType = supportsWebP ? "image/webp" : "image/jpeg";
-  const outputExt = supportsWebP ? ".webp" : ".jpg";
-
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    // Nunca devolve o arquivo original: ele pode não abrir em outros aparelhos (HEIC)
+    // e carrega a localização de onde a foto foi tirada (EXIF).
+    const fail = () => reject(new Error("unsupported image"));
     const img = new Image();
     const objectUrl = URL.createObjectURL(file);
 
@@ -49,7 +49,7 @@ export async function compressImage(
       canvas.height = height;
 
       const ctx = canvas.getContext("2d");
-      if (!ctx) { resolve(file); return; }
+      if (!ctx) { fail(); return; }
 
       // White background for transparent PNGs
       ctx.fillStyle = "#ffffff";
@@ -58,7 +58,7 @@ export async function compressImage(
 
       canvas.toBlob(
         (blob) => {
-          if (!blob) { resolve(file); return; }
+          if (!blob) { fail(); return; }
           const compressed = new File(
             [blob],
             file.name.replace(/\.[^.]+$/, outputExt),
@@ -73,7 +73,7 @@ export async function compressImage(
 
     img.onerror = () => {
       URL.revokeObjectURL(objectUrl);
-      resolve(file);
+      fail();
     };
 
     img.src = objectUrl;

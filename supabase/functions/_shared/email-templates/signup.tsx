@@ -57,6 +57,9 @@ export const SignupEmail = ({
           Se o botão não funcionar, copie e cole este link no navegador:
         </Text>
         <Text style={linkBreak}>{confirmationUrl}</Text>
+        <Text style={{ fontSize: '13px', color: '#6B5D58', lineHeight: '1.5', margin: '24px 0 0' }} lang="en">
+          <strong>English:</strong> Welcome to IGLU! Tap the button above to confirm your email and finish creating your account.
+        </Text>
         <Hr style={divider} />
         <Text style={footer}>
           Você recebeu este e-mail porque alguém usou seu endereço para criar

@@ -11,14 +11,16 @@ import { Input } from "@/components/ui/input";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
+import { formatMoney as formatCurrency, useCurrency } from "@/lib/currency";
+import { formatDay, toDay } from "@/lib/dates";
+import { categoryIcon, categoryLabel } from "@/lib/categories";
+import { errorMessage, removePhoto } from "@/lib/api";
+import { t } from "@/lib/i18n";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel,
   AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import {
-  Sparkles, FlaskConical, Eye, Wind, Wand2, Layers, Sun, Droplets, Palette, Heart as HeartIcon
-} from "lucide-react";
 import SkeletonProductDetail from "@/components/SkeletonProductDetail";
 
 interface Product {
@@ -53,20 +55,6 @@ interface PurchaseRecord {
   created_at: string;
 }
 
-const categoryIcons: Record<string, React.ElementType> = {
-  Foundation: Layers,
-  Lipstick: HeartIcon,
-  Eyeshadow: Eye,
-  Blush: Sparkles,
-  Mascara: Wand2,
-  Concealer: FlaskConical,
-  Highlighter: Sun,
-  Contour: Palette,
-  Primer: Droplets,
-  "Setting Spray": Wind,
-  Other: Star,
-};
-
 const isValidColor = (c: string) => {
   if (!c) return false;
   const s = new Option().style;
@@ -74,18 +62,16 @@ const isValidColor = (c: string) => {
   return s.color !== "";
 };
 
-const formatCurrency = (val: number) =>
-  new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(val);
-
 const ProductDetail = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
   const { toast } = useToast();
+  useCurrency();
+  const fail = (error: unknown, title = "Erro") => toast({ title: t(title), description: errorMessage(error), variant: "destructive" });
 
   const [product, setProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
-  const [favoriteLoading, setFavoriteLoading] = useState(false);
 
   // Color codes state
   const [colorCodes, setColorCodes] = useState<ColorCode[]>([]);
@@ -104,7 +90,7 @@ const ProductDetail = () => {
   const [purchaseForm, setPurchaseForm] = useState({
     price: "",
     color_code: "",
-    purchase_date: new Date().toISOString().slice(0, 10),
+    purchase_date: toDay(),
     store: "",
     notes: "",
   });
@@ -114,7 +100,7 @@ const ProductDetail = () => {
     if (!id) return;
     const fetchAll = async () => {
       const [productRes, colorsRes, purchasesRes] = await Promise.all([
-        (supabase.from("products" as any) as any).select("*").eq("id", id).single(),
+        (supabase.from("products" as any) as any).select("*").eq("id", id).maybeSingle(),
         (supabase.from("product_color_codes" as any) as any)
           .select("id, code, note, is_current")
           .eq("product_id", id)
@@ -122,15 +108,16 @@ const ProductDetail = () => {
         (supabase.from("purchase_history" as any) as any)
           .select("id, price, color_code, purchase_date, store, notes, created_at")
           .eq("product_id", id)
-          .order("purchase_date", { ascending: false }),
+          .order("purchase_date", { ascending: false }).order("created_at", { ascending: false }),
       ]);
+      if (productRes.error) toast({ title: errorMessage(productRes.error), variant: "destructive" });
       if (!productRes.error && productRes.data) setProduct(productRes.data);
       if (!colorsRes.error && colorsRes.data) setColorCodes(colorsRes.data);
       if (!purchasesRes.error && purchasesRes.data) setPurchases(purchasesRes.data);
       setLoading(false);
     };
     fetchAll();
-  }, [id]);
+  }, [id, toast]);
 
   useEffect(() => {
     if (addingColor) newCodeRef.current?.focus();
@@ -144,7 +131,7 @@ const ProductDetail = () => {
     const { error } = await (supabase.from("products" as any) as any)
       .update({ is_favorite: !prev })
       .eq("id", product.id);
-    if (error) setProduct((p) => p ? { ...p, is_favorite: prev } : p);
+    if (error) { setProduct((p) => p ? { ...p, is_favorite: prev } : p); fail(error); }
   };
 
   const handleDelete = async () => {
@@ -152,9 +139,10 @@ const ProductDetail = () => {
     const { error } = await (supabase.from("products" as any) as any)
       .delete().eq("id", product.id);
     if (error) {
-      toast({ title: "Erro", description: "Não foi possível excluir o produto.", variant: "destructive" });
+      toast({ title: t("Erro"), description: t("Não foi possível excluir o produto."), variant: "destructive" });
     } else {
-      toast({ title: "Produto excluído" });
+      void removePhoto(product.photo_url);
+      toast({ title: t("Produto excluído") });
       navigate("/library");
     }
   };
@@ -180,17 +168,18 @@ const ProductDetail = () => {
       setNewNote("");
       setAddingColor(false);
     } else {
-      toast({ title: "Erro", description: "Não foi possível adicionar código de cor.", variant: "destructive" });
+      toast({ title: t("Erro"), description: t("Não foi possível adicionar código de cor."), variant: "destructive" });
     }
     setSavingColor(false);
   };
 
   const handleSetCurrent = async (ccId: string) => {
     if (!id) return;
-    await (supabase.from("product_color_codes" as any) as any)
-      .update({ is_current: false }).eq("product_id", id);
-    await (supabase.from("product_color_codes" as any) as any)
+    const on = await (supabase.from("product_color_codes" as any) as any)
       .update({ is_current: true }).eq("id", ccId);
+    const off = on.error ? on : await (supabase.from("product_color_codes" as any) as any)
+      .update({ is_current: false }).eq("product_id", id).neq("id", ccId);
+    if (off.error) { fail(off.error); return; }
     setColorCodes((prev) => prev.map((c) => ({ ...c, is_current: c.id === ccId })));
   };
 
@@ -198,7 +187,7 @@ const ProductDetail = () => {
     const { error } = await (supabase.from("product_color_codes" as any) as any)
       .delete().eq("id", ccId);
     if (!error) {
-      const remaining = colorCodes.filter((c) => c.id !== ccId);
+      const remaining = colorCodes.filter((c) => c.id !== ccId).map((c) => ({ ...c }));
       const wasCurrent = colorCodes.find((c) => c.id === ccId)?.is_current;
       if (wasCurrent && remaining.length > 0) {
         await (supabase.from("product_color_codes" as any) as any)
@@ -206,12 +195,13 @@ const ProductDetail = () => {
         remaining[0].is_current = true;
       }
       setColorCodes(remaining);
-    }
+    } else fail(error);
   };
 
   const handleSaveNote = async (ccId: string) => {
-    await (supabase.from("product_color_codes" as any) as any)
+    const { error } = await (supabase.from("product_color_codes" as any) as any)
       .update({ note: editingNoteValue.trim() || null }).eq("id", ccId);
+    if (error) { fail(error); return; }
     setColorCodes((prev) =>
       prev.map((c) => c.id === ccId ? { ...c, note: editingNoteValue.trim() || null } : c)
     );
@@ -221,10 +211,10 @@ const ProductDetail = () => {
   // ── Purchase history actions ──
 
   const handleAddPurchase = async () => {
-    if (!purchaseForm.price || !user || !id) return;
-    const priceNum = parseFloat(purchaseForm.price);
+    if (!purchaseForm.price || !purchaseForm.purchase_date || !user || !id) return;
+    const priceNum = parseFloat(purchaseForm.price.replace(",", "."));
     if (isNaN(priceNum) || priceNum < 0) {
-      toast({ title: "Preço inválido", variant: "destructive" });
+      toast({ title: t("Preço inválido"), variant: "destructive" });
       return;
     }
     setSavingPurchase(true);
@@ -241,18 +231,18 @@ const ProductDetail = () => {
       .select("id, price, color_code, purchase_date, store, notes, created_at")
       .single();
     if (!error && data) {
-      setPurchases((prev) => [data, ...prev]);
+      setPurchases((prev) => [data, ...prev].sort((a, b) => b.purchase_date.localeCompare(a.purchase_date)));
       setPurchaseForm({
         price: "",
         color_code: "",
-        purchase_date: new Date().toISOString().slice(0, 10),
+        purchase_date: toDay(),
         store: "",
         notes: "",
       });
       setAddingPurchase(false);
-      toast({ title: "Compra registrada!" });
+      toast({ title: t("Compra registrada!") });
     } else {
-      toast({ title: "Erro", description: "Não foi possível salvar a compra.", variant: "destructive" });
+      toast({ title: t("Erro"), description: t("Não foi possível salvar a compra."), variant: "destructive" });
     }
     setSavingPurchase(false);
   };
@@ -260,7 +250,8 @@ const ProductDetail = () => {
   const handleDeletePurchase = async (pId: string) => {
     const { error } = await (supabase.from("purchase_history" as any) as any)
       .delete().eq("id", pId);
-    if (!error) setPurchases((prev) => prev.filter((p) => p.id !== pId));
+    if (error) fail(error);
+    else setPurchases((prev) => prev.filter((p) => p.id !== pId));
   };
 
   // Price trend helper
@@ -272,10 +263,9 @@ const ProductDetail = () => {
     if (Math.abs(diff) < 0.01) return null;
     const sign = diff > 0 ? "↑" : "↓";
     const color = diff > 0 ? "text-destructive" : "text-green-600 dark:text-green-400";
-    const label = diff > 0 ? "mais caro" : "mais barato";
     return (
       <span className={`text-xs font-medium ${color}`}>
-        {sign} {formatCurrency(Math.abs(diff))} {label} que na última vez
+        {sign} {t(diff > 0 ? "{value} mais caro que na última vez" : "{value} mais barato que na última vez", { value: formatCurrency(Math.abs(diff)) })}
       </span>
     );
   };
@@ -289,12 +279,15 @@ const ProductDetail = () => {
   if (!product) {
     return (
       <div className="min-h-dvh flex items-center justify-center bg-background">
-        <p className="text-muted-foreground">Produto não encontrado.</p>
+        <div className="text-center space-y-4">
+          <p className="text-muted-foreground">{t("Produto não encontrado.")}</p>
+          <Button onClick={() => navigate("/library", { replace: true })}>{t("Voltar para a biblioteca")}</Button>
+        </div>
       </div>
     );
   }
 
-  const Icon = categoryIcons[product.category] ?? Star;
+  const Icon = categoryIcon(product.category);
 
   const InfoRow = ({
     icon: RowIcon,
@@ -319,44 +312,44 @@ const ProductDetail = () => {
   const visiblePurchases = showAllPurchases ? purchases : purchases.slice(0, 3);
 
   return (
-    <div className="min-h-dvh bg-background screen-enter" style={{ paddingBottom: "calc(5rem + env(safe-area-inset-bottom, 20px) + 60px)" }}>
+    <div className="min-h-dvh bg-background screen-enter" style={{ paddingBottom: "calc(5rem + var(--sab) + 60px)" }}>
       {/* Header */}
-      <header className="sticky top-0 z-40 glass-header px-4 py-3 safe-top">
-        <div className="flex items-center justify-between max-w-lg mx-auto">
-          <Button variant="ghost" size="icon" onClick={() => navigate("/library")}>
+      <header className="sticky top-0 z-40 glass-header safe-top">
+        <div className="flex items-center justify-between max-w-lg mx-auto px-4 h-14">
+          <Button variant="ghost" size="icon" aria-label={t("Voltar")} onClick={() => navigate("/library")}>
             <ArrowLeft className="w-5 h-5" />
           </Button>
           <div className="flex items-center gap-1">
-            <Button variant="ghost" size="icon" onClick={toggleFavorite} disabled={favoriteLoading}>
+            <Button variant="ghost" size="icon" aria-label={t("Favoritar")} aria-pressed={product.is_favorite} onClick={toggleFavorite}>
               <Heart
                 className={`w-5 h-5 transition-colors ${
                   product.is_favorite ? "fill-primary text-primary" : "text-muted-foreground"
                 }`}
               />
             </Button>
-            <Button variant="ghost" size="icon" onClick={() => navigate(`/edit-product/${product.id}`)}>
+            <Button variant="ghost" size="icon" aria-label={t("Editar")} onClick={() => navigate(`/edit-product/${product.id}`)}>
               <Pencil className="w-5 h-5 text-muted-foreground" />
             </Button>
             <AlertDialog>
               <AlertDialogTrigger asChild>
-                <Button variant="ghost" size="icon">
+                <Button variant="ghost" size="icon" aria-label={t("Excluir produto")}>
                   <Trash2 className="w-5 h-5 text-destructive" />
                 </Button>
               </AlertDialogTrigger>
               <AlertDialogContent>
                 <AlertDialogHeader>
-                  <AlertDialogTitle>Excluir produto?</AlertDialogTitle>
+                  <AlertDialogTitle>{t("Excluir produto?")}</AlertDialogTitle>
                   <AlertDialogDescription>
-                    Isso vai remover permanentemente <strong>{product.name}</strong> da sua biblioteca.
+                    {t("Isso vai remover \"{name}\" da sua biblioteca e dos seus SETs, com cores e histórico de compras. Não dá para desfazer.", { name: product.name })}
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
-                  <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                  <AlertDialogCancel>{t("Cancelar")}</AlertDialogCancel>
                   <AlertDialogAction
                     onClick={handleDelete}
                     className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
                   >
-                    Excluir
+                    {t("Excluir")}
                   </AlertDialogAction>
                 </AlertDialogFooter>
               </AlertDialogContent>
@@ -378,7 +371,7 @@ const ProductDetail = () => {
         {/* Title block */}
         <div>
           <span className="text-xs px-2.5 py-1 rounded-full bg-primary/10 text-primary font-medium">
-            {product.category}
+            {categoryLabel(product.category)}
           </span>
           <h1 className="text-2xl font-bold text-foreground mt-2">{product.name}</h1>
           <p className="text-muted-foreground">{product.brand}</p>
@@ -387,7 +380,7 @@ const ProductDetail = () => {
         {/* ── Color Codes Section ── */}
         <div className="rounded-xl border border-border bg-card overflow-hidden">
           <div className="flex items-center justify-between px-4 pt-4 pb-3 border-b border-border">
-            <h2 className="text-sm font-semibold text-foreground">Códigos de Cor</h2>
+            <h2 className="text-sm font-semibold text-foreground">{t("Códigos de Cor")}</h2>
             <Button
               variant="ghost"
               size="sm"
@@ -395,13 +388,13 @@ const ProductDetail = () => {
               className="h-7 px-2 text-xs gap-1 text-primary hover:text-primary"
             >
               <Plus className="w-3.5 h-3.5" />
-              Add
+              {t("Adicionar")}
             </Button>
           </div>
 
           {colorCodes.length === 0 && !addingColor && (
             <p className="text-sm text-muted-foreground px-4 py-4">
-              Nenhum código de cor ainda. Toque em Adicionar para registrar suas tonalidades.
+              {t("Nenhum código de cor ainda. Toque em Adicionar para registrar suas tonalidades.")}
             </p>
           )}
 
@@ -420,7 +413,7 @@ const ProductDetail = () => {
                         <span className="text-sm font-mono font-medium text-foreground">{cc.code}</span>
                         {cc.is_current && (
                           <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-primary/15 text-primary font-semibold">
-                            Atual
+                            {t("Atual")}
                           </span>
                         )}
                       </div>
@@ -434,7 +427,7 @@ const ProductDetail = () => {
                               if (e.key === "Enter") handleSaveNote(cc.id);
                               if (e.key === "Escape") setEditingNoteId(null);
                             }}
-                            placeholder="Adicionar nota…"
+                            placeholder={t("Adicionar nota…")}
                             className="h-7 text-xs px-2 py-0"
                           />
                           <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0" onClick={() => handleSaveNote(cc.id)}>
@@ -452,14 +445,14 @@ const ProductDetail = () => {
                           {cc.note ? (
                             <span className="text-xs text-muted-foreground italic">{cc.note}</span>
                           ) : (
-                            <span className="text-xs text-muted-foreground/50 hover:text-muted-foreground transition-colors">+ adicionar nota</span>
+                            <span className="text-xs text-muted-foreground/50 hover:text-muted-foreground transition-colors">{t("+ adicionar nota")}</span>
                           )}
                         </button>
                       )}
                     </div>
                     <div className="flex items-center gap-0.5 shrink-0">
                       {!cc.is_current && (
-                        <Button variant="ghost" size="icon" className="h-7 w-7" title="Definir como atual" onClick={() => handleSetCurrent(cc.id)}>
+                        <Button variant="ghost" size="icon" className="h-7 w-7" title={t("Definir como atual")} onClick={() => handleSetCurrent(cc.id)}>
                           <Check className="w-3.5 h-3.5 text-muted-foreground" />
                         </Button>
                       )}
@@ -471,12 +464,12 @@ const ProductDetail = () => {
                         </AlertDialogTrigger>
                         <AlertDialogContent>
                           <AlertDialogHeader>
-                            <AlertDialogTitle>Excluir código de cor?</AlertDialogTitle>
-                            <AlertDialogDescription>Remover <strong>{cc.code}</strong> deste produto.</AlertDialogDescription>
+                            <AlertDialogTitle>{t("Excluir código de cor?")}</AlertDialogTitle>
+                            <AlertDialogDescription>{t("Remover {code} deste produto.", { code: cc.code })}</AlertDialogDescription>
                           </AlertDialogHeader>
                           <AlertDialogFooter>
-                            <AlertDialogCancel>Cancelar</AlertDialogCancel>
-                            <AlertDialogAction onClick={() => handleDeleteColor(cc.id)} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">Excluir</AlertDialogAction>
+                            <AlertDialogCancel>{t("Cancelar")}</AlertDialogCancel>
+                            <AlertDialogAction onClick={() => handleDeleteColor(cc.id)} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">{t("Excluir")}</AlertDialogAction>
                           </AlertDialogFooter>
                         </AlertDialogContent>
                       </AlertDialog>
@@ -489,11 +482,11 @@ const ProductDetail = () => {
 
           {addingColor && (
             <div className="px-4 py-3 border-t border-border bg-muted/30">
-              <p className="text-xs font-medium text-foreground mb-2">Novo código de cor</p>
+              <p className="text-xs font-medium text-foreground mb-2">{t("Novo código de cor")}</p>
               <div className="flex gap-2 mb-2">
                 <Input
                   ref={newCodeRef}
-                  placeholder="e.g. #C4856A or N30"
+                  placeholder={t("ex: #C4856A ou N30")}
                   value={newCode}
                   onChange={(e) => setNewCode(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter") handleAddColor(); if (e.key === "Escape") setAddingColor(false); }}
@@ -504,7 +497,7 @@ const ProductDetail = () => {
                 )}
               </div>
               <Input
-                placeholder="Nota (opcional) — ex: laranja demais para o verão"
+                placeholder={t("Nota (opcional) — ex: laranja demais para o verão")}
                 value={newNote}
                 onChange={(e) => setNewNote(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") handleAddColor(); if (e.key === "Escape") setAddingColor(false); }}
@@ -512,10 +505,10 @@ const ProductDetail = () => {
               />
               <div className="flex gap-2">
                 <Button size="sm" onClick={handleAddColor} disabled={!newCode.trim() || savingColor} className="rounded-full flex-1">
-                  {savingColor ? "Salvando…" : "Salvar"}
+                  {savingColor ? t("Salvando…") : t("Salvar")}
                 </Button>
                 <Button size="sm" variant="outline" onClick={() => { setAddingColor(false); setNewCode(""); setNewNote(""); }} className="rounded-full">
-                  Cancelar
+                  {t("Cancelar")}
                 </Button>
               </div>
             </div>
@@ -527,7 +520,7 @@ const ProductDetail = () => {
           <div className="flex items-center justify-between px-4 pt-4 pb-3 border-b border-border">
             <div className="flex items-center gap-2">
               <ShoppingBag className="w-4 h-4 text-muted-foreground" />
-              <h2 className="text-sm font-semibold text-foreground">Histórico de Compras</h2>
+              <h2 className="text-sm font-semibold text-foreground">{t("Histórico de Compras")}</h2>
               {purchases.length > 0 && (
                 <span className="text-xs px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground font-medium">
                   {purchases.length}
@@ -541,13 +534,13 @@ const ProductDetail = () => {
               className="h-7 px-2 text-xs gap-1 text-primary hover:text-primary"
             >
               <Plus className="w-3.5 h-3.5" />
-              Registrar
+              {t("Registrar")}
             </Button>
           </div>
 
           {purchases.length === 0 && !addingPurchase && (
             <p className="text-sm text-muted-foreground px-4 py-4">
-              Nenhuma compra registrada ainda.
+              {t("Nenhuma compra registrada ainda.")}
             </p>
           )}
 
@@ -563,15 +556,13 @@ const ProductDetail = () => {
                       </span>
                       {idx === 0 && purchases.length > 1 && (
                           <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-primary/15 text-primary font-semibold">
-                            Mais recente
+                            {t("Mais recente")}
                         </span>
                       )}
                     </div>
                     <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                       <span className="text-xs text-muted-foreground">
-                        {new Date(p.purchase_date + "T00:00:00").toLocaleDateString("pt-BR", {
-                          year: "numeric", month: "short", day: "numeric",
-                        })}
+                        {formatDay(p.purchase_date)}
                       </span>
                       {p.store && (
                         <>
@@ -603,18 +594,18 @@ const ProductDetail = () => {
                     </AlertDialogTrigger>
                       <AlertDialogContent>
                         <AlertDialogHeader>
-                          <AlertDialogTitle>Excluir compra?</AlertDialogTitle>
+                          <AlertDialogTitle>{t("Excluir compra?")}</AlertDialogTitle>
                           <AlertDialogDescription>
-                            Remover este registro de compra do histórico.
+                            {t("Remover este registro de compra do histórico.")}
                           </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>
-                          <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                          <AlertDialogCancel>{t("Cancelar")}</AlertDialogCancel>
                           <AlertDialogAction
                             onClick={() => handleDeletePurchase(p.id)}
                             className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
                           >
-                            Excluir
+                            {t("Excluir")}
                         </AlertDialogAction>
                       </AlertDialogFooter>
                     </AlertDialogContent>
@@ -630,9 +621,9 @@ const ProductDetail = () => {
               className="w-full flex items-center justify-center gap-1 py-2.5 text-xs text-muted-foreground hover:text-foreground transition-colors border-t border-border"
             >
             {showAllPurchases ? (
-                <><ChevronUp className="w-3.5 h-3.5" /> Ver menos</>
+                <><ChevronUp className="w-3.5 h-3.5" />{" "}{t("Ver menos")}</>
               ) : (
-                <><ChevronDown className="w-3.5 h-3.5" /> Ver mais {purchases.length - 3}</>
+                <><ChevronDown className="w-3.5 h-3.5" /> {t("Ver mais {n}", { n: purchases.length - 3 })}</>
               )}
             </button>
           )}
@@ -640,11 +631,11 @@ const ProductDetail = () => {
           {/* Add purchase form */}
           {addingPurchase && (
             <div className="px-4 py-3 border-t border-border bg-muted/30">
-              <p className="text-xs font-medium text-foreground mb-3">Nova compra</p>
+              <p className="text-xs font-medium text-foreground mb-3">{t("Nova compra")}</p>
               <div className="space-y-2">
                 <div className="flex gap-2">
                   <div className="flex-1">
-                    <label className="text-xs text-muted-foreground mb-1 block">Preço *</label>
+                    <label className="text-xs text-muted-foreground mb-1 block">{t("Preço *")}</label>
                     <Input
                       autoFocus
                       type="number"
@@ -657,9 +648,10 @@ const ProductDetail = () => {
                     />
                   </div>
                   <div className="flex-1">
-                    <label className="text-xs text-muted-foreground mb-1 block">Data *</label>
+                    <label className="text-xs text-muted-foreground mb-1 block">{t("Data *")}</label>
                     <Input
                       type="date"
+                      max={toDay()}
                       value={purchaseForm.purchase_date}
                       onChange={(e) => setPurchaseForm((f) => ({ ...f, purchase_date: e.target.value }))}
                       className="h-9 text-sm"
@@ -668,18 +660,18 @@ const ProductDetail = () => {
                 </div>
                 <div className="flex gap-2">
                   <div className="flex-1">
-                    <label className="text-xs text-muted-foreground mb-1 block">Código de cor</label>
+                    <label className="text-xs text-muted-foreground mb-1 block">{t("Código de cor")}</label>
                     <Input
-                      placeholder="ex: N30"
+                      placeholder={t("ex: N30")}
                       value={purchaseForm.color_code}
                       onChange={(e) => setPurchaseForm((f) => ({ ...f, color_code: e.target.value }))}
                       className="h-9 text-sm font-mono"
                     />
                   </div>
                   <div className="flex-1">
-                    <label className="text-xs text-muted-foreground mb-1 block">Loja</label>
+                    <label className="text-xs text-muted-foreground mb-1 block">{t("Loja")}</label>
                     <Input
-                      placeholder="ex: Sephora"
+                      placeholder={t("ex: Sephora")}
                       value={purchaseForm.store}
                       onChange={(e) => setPurchaseForm((f) => ({ ...f, store: e.target.value }))}
                       className="h-9 text-sm"
@@ -687,9 +679,9 @@ const ProductDetail = () => {
                   </div>
                 </div>
                 <div>
-                  <label className="text-xs text-muted-foreground mb-1 block">Notas</label>
+                  <label className="text-xs text-muted-foreground mb-1 block">{t("Notas")}</label>
                   <Input
-                    placeholder="Observação opcional…"
+                    placeholder={t("Observação opcional…")}
                     value={purchaseForm.notes}
                     onChange={(e) => setPurchaseForm((f) => ({ ...f, notes: e.target.value }))}
                     className="h-9 text-sm"
@@ -702,7 +694,7 @@ const ProductDetail = () => {
                     disabled={!purchaseForm.price || savingPurchase}
                     className="rounded-full flex-1"
                   >
-                    {savingPurchase ? "Salvando…" : "Salvar compra"}
+                    {savingPurchase ? t("Salvando…") : t("Salvar compra")}
                   </Button>
                   <Button
                     size="sm"
@@ -710,7 +702,7 @@ const ProductDetail = () => {
                     onClick={() => setAddingPurchase(false)}
                     className="rounded-full"
                   >
-                    Cancelar
+                    {t("Cancelar")}
                   </Button>
                 </div>
               </div>
@@ -720,18 +712,16 @@ const ProductDetail = () => {
 
         {/* Details card */}
         <div className="rounded-xl border border-border bg-card px-4">
-          <InfoRow icon={DollarSign} label="Preço de Compra" value={formatCurrency(product.purchase_price)} />
+          <InfoRow icon={DollarSign} label={t("Preço de Compra")} value={formatCurrency(product.purchase_price)} />
           <InfoRow
             icon={Calendar}
-            label="Data de Compra"
-            value={new Date(product.purchase_date).toLocaleDateString("pt-BR", {
-              year: "numeric", month: "long", day: "numeric",
-            })}
+            label={t("Data de Compra")}
+            value={formatDay(product.purchase_date, { year: "numeric", month: "long", day: "numeric" })}
           />
-          <InfoRow icon={Clock} label="Validade após abertura (PAO)" value={`${product.pao_months} meses`} />
-          <InfoRow icon={Repeat} label="Frequência de Uso" value={product.usage_frequency} />
+          <InfoRow icon={Clock} label={t("Validade após abertura (PAO)")} value={t("{n} meses", { n: product.pao_months })} />
+          <InfoRow icon={Repeat} label={t("Frequência de Uso")} value={t(product.usage_frequency === "Occasional" ? "Ocasional" : product.usage_frequency)} />
           {product.weight_grams != null && (
-            <InfoRow icon={Weight} label="Peso" value={`${product.weight_grams}g`} />
+            <InfoRow icon={Weight} label={t("Peso")} value={`${product.weight_grams}g`} />
           )}
         </div>
 
@@ -740,7 +730,7 @@ const ProductDetail = () => {
           <div className="rounded-xl border border-border bg-card px-4 py-3">
             <div className="flex items-center gap-2 mb-2">
               <StickyNote className="w-4 h-4 text-muted-foreground" />
-              <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Notas</span>
+              <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{t("Notas")}</span>
             </div>
             <p className="text-sm text-foreground leading-relaxed">{product.notes}</p>
           </div>

@@ -7,6 +7,12 @@ import { SkeletonHistoryEntry } from "@/components/SkeletonCard";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
+import { formatMoney, formatMoneyShort, useCurrency } from "@/lib/currency";
+import { formatDay, parseDay } from "@/lib/dates";
+import { categoryLabel, normalizeCategory } from "@/lib/categories";
+import { errorMessage } from "@/lib/api";
+import { locale, t } from "@/lib/i18n";
+import { toast } from "sonner";
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
   LineChart, Line, CartesianGrid,
@@ -30,36 +36,29 @@ interface PurchaseEntry {
 interface ProductRow {
   id: string;
   name: string;
+  brand: string;
   purchase_price: number;
   pao_months: number;
   category: string;
 }
 
-const fmt = (v: number) =>
-  v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-
-const formatDate = (dateStr: string) =>
-  new Date(dateStr + "T00:00:00").toLocaleDateString("pt-BR", {
-    year: "numeric", month: "short", day: "numeric",
-  });
+const fmt = (v: number) => formatMoney(v);
+const formatDate = (day: string) => formatDay(day);
 
 const groupByMonth = (entries: PurchaseEntry[]) => {
   const groups: Record<string, PurchaseEntry[]> = {};
   for (const entry of entries) {
-    const label = new Date(entry.purchase_date + "T00:00:00").toLocaleDateString("pt-BR", {
-      year: "numeric", month: "long",
-    });
+    const label = formatDay(entry.purchase_date, { year: "numeric", month: "long" });
     if (!groups[label]) groups[label] = [];
     groups[label].push(entry);
   }
   return Object.entries(groups);
 };
 
-const MONTH_NAMES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
-
 const History = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
+  useCurrency();
   const [tab, setTab] = useState<Tab>("historico");
 
   // Shared data
@@ -81,10 +80,13 @@ const History = () => {
           .eq("user_id", user.id)
           .order("purchase_date", { ascending: false }),
         (supabase.from("products" as any) as any)
-          .select("id, name, purchase_price, pao_months, category")
+          .select("id, name, brand, purchase_price, pao_months, category")
           .eq("user_id", user.id),
-        supabase.from("profiles").select("monthly_budget").eq("user_id", user.id).single(),
+        supabase.from("profiles").select("monthly_budget").eq("user_id", user.id).maybeSingle(),
       ]);
+
+      const failure = purchaseRes.error ?? productRes.error;
+      if (failure) toast.error(errorMessage(failure));
 
       // enrich purchases with product info
       const productMap: Record<string, { name: string; brand: string; category: string }> = {};
@@ -93,9 +95,9 @@ const History = () => {
       }
       setPurchases((purchaseRes.data ?? []).map((d: any) => ({
         ...d,
-        product_name: productMap[d.product_id]?.name ?? "Produto desconhecido",
+        product_name: productMap[d.product_id]?.name ?? t("Produto desconhecido"),
         product_brand: productMap[d.product_id]?.brand ?? "",
-        product_category: productMap[d.product_id]?.category ?? "",
+        product_category: normalizeCategory(productMap[d.product_id]?.category),
       })));
       setProducts(productRes.data ?? []);
 
@@ -111,8 +113,9 @@ const History = () => {
 
   const saveBudget = async () => {
     const val = parseFloat(budgetInput.replace(",", "."));
-    const budget = isNaN(val) ? null : val;
-    await supabase.from("profiles").update({ monthly_budget: budget } as any).eq("user_id", userId);
+    const budget = isNaN(val) || val <= 0 ? null : val;
+    const { error } = await supabase.from("profiles").update({ monthly_budget: budget } as any).eq("user_id", userId);
+    if (error) { toast.error(errorMessage(error)); return; }
     setMonthlyBudget(budget);
     setEditingBudget(false);
   };
@@ -126,14 +129,14 @@ const History = () => {
 
     const thisMonthSpent = purchases
       .filter((p) => {
-        const d = new Date(p.purchase_date);
+        const d = parseDay(p.purchase_date);
         return d.getFullYear() === thisYear && d.getMonth() === thisMonth;
       })
       .reduce((s, p) => s + Number(p.price), 0);
 
     const lastMonthSpent = purchases
       .filter((p) => {
-        const d = new Date(p.purchase_date);
+        const d = parseDay(p.purchase_date);
         const lm = thisMonth === 0 ? 11 : thisMonth - 1;
         const ly = thisMonth === 0 ? thisYear - 1 : thisYear;
         return d.getFullYear() === ly && d.getMonth() === lm;
@@ -142,11 +145,11 @@ const History = () => {
 
     const catMap: Record<string, number> = {};
     for (const p of purchases) {
-      const cat = p.product_category || "Other";
+      const cat = p.product_category;
       catMap[cat] = (catMap[cat] ?? 0) + Number(p.price);
     }
     const byCategory = Object.entries(catMap)
-      .map(([name, value]) => ({ name, value }))
+      .map(([name, value]) => ({ name: categoryLabel(name), value }))
       .sort((a, b) => b.value - a.value)
       .slice(0, 6);
 
@@ -165,11 +168,11 @@ const History = () => {
       const yy = d.getFullYear();
       const sum = purchases
         .filter((p) => {
-          const pd = new Date(p.purchase_date);
+          const pd = parseDay(p.purchase_date);
           return pd.getFullYear() === yy && pd.getMonth() === mm;
         })
         .reduce((s, p) => s + Number(p.price), 0);
-      last6.push({ month: MONTH_NAMES[mm], value: sum });
+      last6.push({ month: d.toLocaleDateString(locale, { month: "short" }), value: sum });
     }
     const avg6 = last6.reduce((s, m) => s + m.value, 0) / 6;
 
@@ -193,7 +196,7 @@ const History = () => {
       {/* Header */}
       <header
         className="sticky top-0 z-40 glass-header"
-        style={{ paddingTop: "env(safe-area-inset-top)" }}
+        style={{ paddingTop: "var(--sat)" }}
       >
         <div className="max-w-lg mx-auto px-3 h-14 flex items-center justify-between">
           <div className="pl-3">
@@ -206,7 +209,7 @@ const History = () => {
           </div>
           {tab === "historico" && purchases.length > 0 && (
             <p className="font-body text-[11px] text-muted-foreground pr-3">
-              {fmt(purchases.reduce((s, p) => s + p.price, 0))} total
+              {t("{value} no total", { value: fmt(purchases.reduce((s, p) => s + p.price, 0)) })}
             </p>
           )}
         </div>
@@ -219,14 +222,14 @@ const History = () => {
               data-active={tab === "historico"}
               className="flex-1"
             >
-              Histórico
+              {t("Histórico")}
             </button>
             <button
               onClick={() => setTab("financas")}
               data-active={tab === "financas"}
               className="flex-1"
             >
-              Finanças
+              {t("Finanças")}
             </button>
           </div>
         </div>
@@ -245,9 +248,9 @@ const History = () => {
             <div className="w-16 h-16 rounded-xl bg-muted flex items-center justify-center mb-6">
               <Clock className="w-7 h-7 text-muted-foreground/50" strokeWidth={1.5} />
             </div>
-            <h2 className="font-display text-[20px] font-normal text-foreground mb-3">Sem compras ainda</h2>
+            <h2 className="font-display text-[20px] font-normal text-foreground mb-3">{t("Sem compras ainda")}</h2>
             <p className="font-body font-light text-[14px] text-muted-foreground leading-relaxed max-w-[240px]">
-              Registre uma compra em qualquer produto para começar a acompanhar seus gastos
+              {t("Registre uma compra em qualquer produto para começar a acompanhar seus gastos")}
             </p>
           </div>
         ) : (
@@ -319,17 +322,17 @@ const History = () => {
           {/* KPI row */}
           <div className="grid grid-cols-2 gap-3">
             <div className="rounded-xl border border-border bg-card p-5" style={{ boxShadow: "0 1px 3px rgba(26,23,20,0.06)" }}>
-              <p className="label-overline mb-2">Total gasto</p>
+              <p className="label-overline mb-2">{t("Total gasto")}</p>
               <p className="font-body font-medium text-[22px] text-foreground">{fmt(metrics.totalSpent)}</p>
-              <p className="font-body font-light text-[11px] text-muted-foreground mt-1">em maquiagens</p>
+              <p className="font-body font-light text-[11px] text-muted-foreground mt-1">{t("em maquiagens")}</p>
             </div>
             <div className="rounded-xl border border-border bg-card p-5" style={{ boxShadow: "0 1px 3px rgba(26,23,20,0.06)" }}>
-              <p className="label-overline mb-2">Este mês</p>
+              <p className="label-overline mb-2">{t("Este mês")}</p>
               <p className="font-body font-medium text-[22px] text-foreground">{fmt(metrics.thisMonthSpent)}</p>
               {momPct !== null && (
                 <div className={`flex items-center gap-1 mt-1 font-body text-[11px] ${momDiff > 0 ? "text-destructive" : momDiff < 0 ? "text-status-green" : "text-muted-foreground"}`}>
                   {momDiff > 0 ? <TrendingUp className="w-3 h-3" /> : momDiff < 0 ? <TrendingDown className="w-3 h-3" /> : <Minus className="w-3 h-3" />}
-                  {momPct}% vs mês passado
+                  {t("{n}% vs mês passado", { n: momPct })}
                 </div>
               )}
             </div>
@@ -338,9 +341,9 @@ const History = () => {
           {/* Budget */}
           <div className="rounded-xl border border-border bg-card p-5" style={{ boxShadow: "0 1px 3px rgba(26,23,20,0.06)" }}>
             <div className="flex items-center justify-between mb-4">
-              <p className="font-display text-[16px] font-normal text-foreground">Orçamento mensal</p>
+              <p className="font-display text-[16px] font-normal text-foreground">{t("Orçamento mensal")}</p>
               <button
-                aria-label={editingBudget ? "Fechar edição" : "Editar orçamento"}
+                aria-label={editingBudget ? t("Fechar edição") : t("Editar orçamento")}
                 className="h-11 w-11 -mr-2 flex items-center justify-center rounded-full text-muted-foreground active:bg-muted/60 active:scale-95 transition"
                 onClick={() => { setEditingBudget((v) => !v); setBudgetInput(String(monthlyBudget ?? "")); }}
               >
@@ -350,7 +353,7 @@ const History = () => {
             {editingBudget ? (
               <div className="flex gap-2 mb-4">
                 <Input
-                  placeholder="Ex: 500"
+                  placeholder={t("Ex: 500")}
                   value={budgetInput}
                   onChange={(e) => setBudgetInput(e.target.value)}
                   className="h-[44px] text-sm"
@@ -365,8 +368,8 @@ const History = () => {
             {monthlyBudget ? (
               <>
                 <div className="flex justify-between font-body text-[12px] text-muted-foreground mb-2">
-                  <span>{fmt(metrics.thisMonthSpent)} gastos</span>
-                  <span>{fmt(monthlyBudget)} limite</span>
+                  <span>{t("{value} gastos", { value: fmt(metrics.thisMonthSpent) })}</span>
+                  <span>{t("{value} limite", { value: fmt(monthlyBudget) })}</span>
                 </div>
                 <div className="w-full h-2 rounded-full bg-muted overflow-hidden">
                   <div
@@ -379,14 +382,14 @@ const History = () => {
                 </div>
                 <p className={`font-body text-[12px] mt-2 ${budgetOver ? "text-destructive" : budgetWarn ? "text-primary" : "text-muted-foreground"}`}>
                   {budgetOver
-                    ? `⚠️ Orçamento ultrapassado em ${fmt(metrics.thisMonthSpent - monthlyBudget)}`
-                    : `${budgetPct}% do orçamento usado — faltam ${fmt(monthlyBudget - metrics.thisMonthSpent)}`}
+                    ? t("⚠️ Orçamento ultrapassado em {value}", { value: fmt(metrics.thisMonthSpent - monthlyBudget) })
+                    : t("{n}% do orçamento usado. Restam {value}", { n: budgetPct, value: fmt(monthlyBudget - metrics.thisMonthSpent) })}
                 </p>
               </>
             ) : (
               !editingBudget && (
                 <p className="font-body font-light text-[13px] text-muted-foreground">
-                  Defina um orçamento mensal para acompanhar seus gastos.
+                  {t("Defina um orçamento mensal para acompanhar seus gastos.")}
                 </p>
               )
             )}
@@ -395,18 +398,18 @@ const History = () => {
           {/* Line chart */}
           <div className="rounded-xl border border-border bg-card p-5" style={{ boxShadow: "0 1px 3px rgba(26,23,20,0.06)" }}>
             <div className="flex items-center justify-between mb-1">
-              <p className="font-display text-[16px] font-normal text-foreground">Gastos mensais</p>
-              <p className="font-body text-[11px] text-muted-foreground">Média: <span className="text-foreground">{fmt(metrics.avg6)}</span>/mês</p>
+              <p className="font-display text-[16px] font-normal text-foreground">{t("Gastos mensais")}</p>
+              <p className="font-body text-[11px] text-muted-foreground">{t("Média: {value}/mês", { value: fmt(metrics.avg6) })}</p>
             </div>
-            <p className="label-overline mb-4">Últimos 6 meses</p>
+            <p className="label-overline mb-4">{t("Últimos 6 meses")}</p>
             <ResponsiveContainer width="100%" height={140}>
-              <LineChart data={metrics.last6} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
+              <LineChart data={metrics.last6} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                <XAxis dataKey="month" tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))", fontFamily: "'DM Sans'" }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))", fontFamily: "'DM Sans'" }} axisLine={false} tickLine={false} tickFormatter={(v) => `R$${v}`} />
+                <XAxis dataKey="month" tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))", fontFamily: "'Plus Jakarta Sans Variable'" }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))", fontFamily: "'Plus Jakarta Sans Variable'" }} axisLine={false} tickLine={false} tickFormatter={formatMoneyShort} />
                 <Tooltip
-                  formatter={(v: number) => [fmt(v), "Gasto"]}
-                  contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12, fontSize: 12, fontFamily: "'DM Sans'" }}
+                  formatter={(v: number) => [fmt(v), t("Gasto")]}
+                  contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12, fontSize: 12, fontFamily: "'Plus Jakarta Sans Variable'" }}
                 />
                 <Line type="monotone" dataKey="value" stroke="hsl(var(--primary))" strokeWidth={2} dot={{ fill: "hsl(var(--primary))", r: 3 }} />
               </LineChart>
@@ -416,14 +419,14 @@ const History = () => {
           {/* By category */}
           {metrics.byCategory.length > 0 && (
             <div className="rounded-xl border border-border bg-card p-5" style={{ boxShadow: "0 1px 3px rgba(26,23,20,0.06)" }}>
-              <p className="font-display text-[16px] font-normal text-foreground mb-4">Por categoria</p>
+              <p className="font-display text-[16px] font-normal text-foreground mb-4">{t("Por categoria")}</p>
               <ResponsiveContainer width="100%" height={metrics.byCategory.length * 36 + 8}>
                 <BarChart data={metrics.byCategory} layout="vertical" margin={{ top: 0, right: 12, left: 0, bottom: 0 }} barSize={14}>
-                  <XAxis type="number" tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))", fontFamily: "'DM Sans'" }} axisLine={false} tickLine={false} tickFormatter={(v) => `R$${v}`} />
-                  <YAxis type="category" dataKey="name" tick={{ fontSize: 11, fill: "hsl(var(--foreground))", fontFamily: "'DM Sans'" }} axisLine={false} tickLine={false} width={80} />
+                  <XAxis type="number" tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))", fontFamily: "'Plus Jakarta Sans Variable'" }} axisLine={false} tickLine={false} tickFormatter={formatMoneyShort} />
+                  <YAxis type="category" dataKey="name" tick={{ fontSize: 11, fill: "hsl(var(--foreground))", fontFamily: "'Plus Jakarta Sans Variable'" }} axisLine={false} tickLine={false} width={80} />
                   <Tooltip
-                    formatter={(v: number) => [fmt(v), "Gasto"]}
-                    contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12, fontSize: 12, fontFamily: "'DM Sans'" }}
+                    formatter={(v: number) => [fmt(v), t("Gasto")]}
+                    contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12, fontSize: 12, fontFamily: "'Plus Jakarta Sans Variable'" }}
                   />
                   <Bar dataKey="value" fill="hsl(var(--primary))" radius={[0, 6, 6, 0]} opacity={0.9} />
                 </BarChart>
@@ -435,17 +438,17 @@ const History = () => {
           <div className="grid grid-cols-2 gap-3">
             {metrics.mostExpensive && (
               <div className="rounded-xl border border-border bg-card p-4" style={{ boxShadow: "0 1px 3px rgba(26,23,20,0.06)" }}>
-                <p className="label-overline mb-2">💎 Mais caro</p>
+                <p className="label-overline mb-2">{t("💎 Mais caro")}</p>
                 <p className="font-body font-medium text-[13px] text-foreground line-clamp-2 leading-snug">{metrics.mostExpensive.name}</p>
                 <p className="font-body font-medium text-[18px] text-foreground mt-1">{fmt(metrics.mostExpensive.purchase_price)}</p>
               </div>
             )}
             {metrics.bestCpb && (
               <div className="rounded-xl border border-border bg-card p-4" style={{ boxShadow: "0 1px 3px rgba(26,23,20,0.06)" }}>
-                <p className="label-overline mb-2">⭐ Melhor custo</p>
+                <p className="label-overline mb-2">{t("⭐ Melhor custo")}</p>
                 <p className="font-body font-medium text-[13px] text-foreground line-clamp-2 leading-snug">{metrics.bestCpb.name}</p>
                 <p className="font-body font-medium text-[18px] text-foreground mt-1">
-                  {fmt(metrics.bestCpb.cpd)}<span className="text-[11px] font-light text-muted-foreground">/dia</span>
+                  {fmt(metrics.bestCpb.cpd)}<span className="text-[11px] font-light text-muted-foreground">{t("/dia")}</span>
                 </p>
               </div>
             )}

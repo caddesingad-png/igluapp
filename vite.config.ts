@@ -18,7 +18,8 @@ export default defineConfig(({ mode }) => ({
     mode === "development" && componentTagger(),
     VitePWA({
       registerType: "autoUpdate",
-      includeAssets: ["favicon.ico", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "offline.html"],
+      injectRegister: false, // registrado em src/main.tsx, só no site
+      includeAssets: ["favicon.ico", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png"],
       workbox: {
         // Pre-cache all built assets (CSS, JS, HTML, fonts, icons)
         globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2,woff,webp}"],
@@ -29,31 +30,8 @@ export default defineConfig(({ mode }) => ({
         clientsClaim: true,
         // Offline fallback
         navigateFallback: "/index.html",
-        navigateFallbackDenylist: [/^\/~oauth/, /^\/offline\.html$/],
-        // Additional URLs to pre-cache for instant navigation
-        additionalManifestEntries: [
-          { url: "/offline.html", revision: Date.now().toString() },
-        ],
+        navigateFallbackDenylist: [/^\/~oauth/],
         runtimeCaching: [
-          // Google Fonts stylesheets — stale-while-revalidate
-          {
-            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-            handler: "StaleWhileRevalidate",
-            options: {
-              cacheName: "google-fonts-stylesheets",
-              expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 },
-            },
-          },
-          // Google Fonts webfonts — cache-first (immutable)
-          {
-            urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-            handler: "CacheFirst",
-            options: {
-              cacheName: "google-fonts-webfonts",
-              expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 365 },
-              cacheableResponse: { statuses: [0, 200] },
-            },
-          },
           // Product images — cache-first
           {
             urlPattern: /^https:\/\/hsjwzymmyfmjexwdezoa\.supabase\.co\/storage\/v1\/object\/public\/.*/i,
@@ -64,14 +42,15 @@ export default defineConfig(({ mode }) => ({
               cacheableResponse: { statuses: [0, 200] },
             },
           },
-          // Supabase REST API — stale-while-revalidate for reads
+          // API: sempre a versão nova quando há internet; a cópia local é só para uso offline.
+          // (Antes a cópia antiga vinha primeiro e um produto recém-editado aparecia com os dados velhos.)
           {
             urlPattern: /^https:\/\/hsjwzymmyfmjexwdezoa\.supabase\.co\/rest\/v1\/.*/i,
-            handler: "StaleWhileRevalidate",
+            handler: "NetworkFirst",
             options: {
               cacheName: "supabase-api",
-              expiration: { maxEntries: 100, maxAgeSeconds: 60 * 10 },
-              cacheableResponse: { statuses: [0, 200] },
+              expiration: { maxEntries: 100, maxAgeSeconds: 60 * 60 * 24 * 7 },
+              cacheableResponse: { statuses: [200] },
             },
           },
           // Supabase Auth — network-only (never cache)
@@ -85,8 +64,11 @@ export default defineConfig(({ mode }) => ({
         name: "Iglu",
         short_name: "Iglu",
         description: "Seu cantinho de maquiagem, organizado",
-        theme_color: "#f5f0ed",
-        background_color: "#f5f0ed",
+        id: "/",
+        lang: "pt-BR",
+        categories: ["lifestyle", "shopping"],
+        theme_color: "#F7F3EF",
+        background_color: "#F7F3EF",
         display: "standalone",
         orientation: "portrait",
         start_url: "/",
@@ -100,6 +82,12 @@ export default defineConfig(({ mode }) => ({
             src: "/icon-512.png",
             sizes: "512x512",
             type: "image/png",
+          },
+          {
+            src: "/icon-maskable-512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "maskable",
           },
         ],
       },

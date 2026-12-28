@@ -1,6 +1,9 @@
 import { useState, useEffect, useCallback } from "react";
 import { Download, X, Share } from "lucide-react";
 
+import { isNative } from "@/lib/native";
+import { t } from "@/lib/i18n";
+
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
@@ -14,6 +17,7 @@ const InstallPrompt = () => {
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
+    if (isNative) return;
     // Check if already installed (standalone mode)
     const isStandalone =
       window.matchMedia("(display-mode: standalone)").matches ||
@@ -85,14 +89,14 @@ const InstallPrompt = () => {
 
   if (showIOSGuide) {
     return (
-      <div className="fixed left-4 right-4 z-[60] animate-in slide-in-from-bottom-4 duration-300" style={{ bottom: "calc(5rem + env(safe-area-inset-bottom))" }}>
+      <div className="fixed left-4 right-4 z-[60] animate-in slide-in-from-bottom-4 duration-300" style={{ bottom: "calc(5rem + var(--sab))" }}>
         <div
           className="rounded-2xl p-4 shadow-lg border border-border"
           style={{ backgroundColor: "hsl(var(--card))" }}
         >
           <div className="flex items-start justify-between mb-3">
             <span className="font-heading text-sm font-semibold text-foreground">
-              Como instalar no iPhone
+              {t("Como instalar no iPhone")}
             </span>
             <button onClick={handleDismiss} className="p-1 -mr-1 -mt-1">
               <X className="w-4 h-4 text-muted-foreground" />
@@ -104,20 +108,20 @@ const InstallPrompt = () => {
                 <span className="text-[10px] font-semibold text-accent-foreground">1</span>
               </div>
               <span>
-                Toque no ícone <Share className="w-3.5 h-3.5 inline text-accent-foreground -mt-0.5" /> de compartilhar
+                {t("Toque no ícone")}{" "}<Share className="w-3.5 h-3.5 inline text-accent-foreground -mt-0.5" />{" "}{t("de compartilhar")}
               </span>
             </div>
             <div className="flex items-center gap-2.5">
               <div className="w-6 h-6 rounded-full bg-accent/20 flex items-center justify-center shrink-0">
                 <span className="text-[10px] font-semibold text-accent-foreground">2</span>
               </div>
-              <span>Selecione "Adicionar à Tela de Início"</span>
+              <span>{t("Selecione \"Adicionar à Tela de Início\"")}</span>
             </div>
             <div className="flex items-center gap-2.5">
               <div className="w-6 h-6 rounded-full bg-accent/20 flex items-center justify-center shrink-0">
                 <span className="text-[10px] font-semibold text-accent-foreground">3</span>
               </div>
-              <span>Toque em "Adicionar" para confirmar</span>
+              <span>{t("Toque em \"Adicionar\" para confirmar")}</span>
             </div>
           </div>
         </div>
@@ -126,7 +130,7 @@ const InstallPrompt = () => {
   }
 
   return (
-    <div className="fixed left-4 right-4 z-[60] animate-in slide-in-from-bottom-4 duration-300" style={{ bottom: "calc(5rem + env(safe-area-inset-bottom))" }}>
+    <div className="fixed left-4 right-4 z-[60] animate-in slide-in-from-bottom-4 duration-300" style={{ bottom: "calc(5rem + var(--sab))" }}>
       <div
         className="rounded-2xl p-3.5 shadow-lg border border-border flex items-center gap-3"
         style={{ backgroundColor: "hsl(var(--card))" }}
@@ -139,10 +143,10 @@ const InstallPrompt = () => {
         </div>
         <div className="flex-1 min-w-0">
           <p className="font-heading text-sm font-semibold text-foreground leading-tight">
-            Instalar Iglu
+            {t("Instalar Iglu")}
           </p>
           <p className="text-[11px] text-muted-foreground font-body mt-0.5">
-            Acesse direto da sua tela inicial
+            {t("Acesse direto da sua tela inicial")}
           </p>
         </div>
         <button
@@ -153,7 +157,7 @@ const InstallPrompt = () => {
             color: "hsl(var(--background))",
           }}
         >
-          Instalar
+          {t("Instalar")}
         </button>
         <button onClick={handleDismiss} className="p-1 shrink-0">
           <X className="w-4 h-4 text-muted-foreground" />

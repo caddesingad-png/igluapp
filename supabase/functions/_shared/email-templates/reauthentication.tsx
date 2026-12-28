@@ -32,6 +32,9 @@ export const ReauthenticationEmail = ({ token }: ReauthenticationEmailProps) => 
         <Heading style={h1}>Confirme sua identidade</Heading>
         <Text style={text}>Use o código abaixo para confirmar sua identidade:</Text>
         <Text style={codeStyle}>{token}</Text>
+        <Text style={{ fontSize: '13px', color: '#6B5D58', lineHeight: '1.5', margin: '24px 0 0' }} lang="en">
+          <strong>English:</strong> Use the code above to verify your identity. It expires in a few minutes.
+        </Text>
         <Hr style={divider} />
         <Text style={footer}>
           Este código expira em alguns minutos. Se você não solicitou, pode

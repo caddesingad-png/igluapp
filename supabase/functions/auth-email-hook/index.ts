@@ -17,12 +17,12 @@ const corsHeaders = {
 }
 
 const EMAIL_SUBJECTS: Record<string, string> = {
-  signup: 'Confirm your email',
-  invite: "You've been invited",
-  magiclink: 'Your login link',
-  recovery: 'Reset your password',
-  email_change: 'Confirm your new email',
-  reauthentication: 'Your verification code',
+  signup: 'Confirme seu e-mail · Confirm your email',
+  invite: "Você foi convidada · You've been invited",
+  magiclink: 'Seu link de acesso · Your login link',
+  recovery: 'Redefinir senha · Reset your password',
+  email_change: 'Confirme seu novo e-mail · Confirm your new email',
+  reauthentication: 'Seu código de verificação · Your verification code',
 }
 
 // Template mapping
@@ -36,7 +36,7 @@ const EMAIL_TEMPLATES: Record<string, React.ComponentType<any>> = {
 }
 
 // Configuration
-const SITE_NAME = "igluapp"
+const SITE_NAME = "IGLU"
 const SENDER_DOMAIN = "notify.weareiglu.com"
 const ROOT_DOMAIN = "weareiglu.com"
 const FROM_DOMAIN = "notify.weareiglu.com" // Domain shown in From address (may be root or sender subdomain)
@@ -207,7 +207,7 @@ async function handleWebhook(req: Request): Promise<Response> {
   // The email action type is in payload.data.action_type (e.g., "signup", "recovery")
   // payload.type is the hook event type ("auth")
   const emailType = payload.data.action_type
-  console.log('Received auth event', { emailType, email: payload.data.email, run_id })
+  console.log('Received auth event', { emailType, run_id })
 
   const EmailTemplate = EMAIL_TEMPLATES[emailType]
   if (!EmailTemplate) {
@@ -284,7 +284,7 @@ async function handleWebhook(req: Request): Promise<Response> {
     })
   }
 
-  console.log('Auth email enqueued', { emailType, email: payload.data.email, run_id })
+  console.log('Auth email enqueued', { emailType, run_id })
 
   return new Response(
     JSON.stringify({ success: true, queued: true }),

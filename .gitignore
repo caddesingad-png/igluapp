@@ -22,3 +22,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Assinatura do app Android: nunca enviar ao GitHub
+android/keystore.properties
+*.jks
+*.keystore

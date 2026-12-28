@@ -1,0 +1,40 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "NSCameraUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IGLU uses the camera to scan barcodes and photograph your makeup products."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O IGLU usa a câmera para escanear códigos de barras e fotografar seus produtos de maquiagem."
+          }
+        }
+      }
+    },
+    "NSPhotoLibraryUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IGLU uses the photos you choose for your products, SETs and profile."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O IGLU usa as fotos que você escolher para seus produtos, SETs e perfil."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

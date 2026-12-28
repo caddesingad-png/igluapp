@@ -55,6 +55,9 @@ export const EmailChangeEmail = ({
           Se o botão não funcionar, copie e cole este link no navegador:
         </Text>
         <Text style={linkBreak}>{confirmationUrl}</Text>
+        <Text style={{ fontSize: '13px', color: '#6B5D58', lineHeight: '1.5', margin: '24px 0 0' }} lang="en">
+          <strong>English:</strong> You asked to change your account email. Tap the button above to confirm. If this wasn’t you, change your password now.
+        </Text>
         <Hr style={divider} />
         <Text style={footer}>
           Se você não pediu esta alteração, proteja sua conta imediatamente

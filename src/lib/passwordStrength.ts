@@ -1,3 +1,7 @@
+import { t } from "@/lib/i18n";
+
+export const MIN_PASSWORD = 8;
+
 export type PasswordScore = 0 | 1 | 2 | 3;
 
 const COMMON = new Set([
@@ -19,7 +23,7 @@ export const scorePassword = (pw: string): PasswordScore => {
   if (!pw) return 0;
   const lower = pw.toLowerCase();
   if (COMMON.has(lower)) return 0;
-  if (pw.length < 6) return 0;
+  if (pw.length < MIN_PASSWORD) return 0;
 
   let score = 0;
   if (pw.length >= 8) score++;
@@ -40,4 +44,4 @@ export const scorePassword = (pw: string): PasswordScore => {
 };
 
 export const strengthLabel = (s: PasswordScore): string =>
-  s === 0 ? "Muito fraca" : s === 1 ? "Fraca" : s === 2 ? "Média" : "Forte";
+  s === 0 ? t("Muito fraca") : s === 1 ? t("Fraca") : s === 2 ? t("Média") : t("Forte");

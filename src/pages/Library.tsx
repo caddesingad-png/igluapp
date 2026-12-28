@@ -8,6 +8,10 @@ import { useAuth } from "@/hooks/useAuth";
 import { getCached, setCache } from "@/lib/apiCache";
 import ProductCard from "@/components/ProductCard";
 import { SkeletonCard } from "@/components/SkeletonCard";
+import { toast } from "sonner";
+import { CATEGORIES, categoryLabel, normalizeCategory } from "@/lib/categories";
+import { errorMessage } from "@/lib/api";
+import { locale, t, tn } from "@/lib/i18n";
 import igluLogo from "@/assets/iglu-logo.svg";
 import {
   DropdownMenu,
@@ -51,19 +55,17 @@ interface Product {
   current_color?: string | null;
 }
 
-const CATEGORIES = [
-  "Todas", "Base", "Batom", "Sombra", "Blush", "Máscara",
-  "Corretivo", "Iluminador", "Contorno", "Primer", "Fixador", "Outro",
-];
+const ALL = "Todas";
+const FILTERS = [ALL, ...CATEGORIES];
 
 const SORT_OPTIONS = [
-  { value: "custom", label: "Personalizado" },
-  { value: "date_desc", label: "Mais recentes" },
-  { value: "date_asc", label: "Mais antigas" },
-  { value: "price_desc", label: "Preço: maior → menor" },
-  { value: "price_asc", label: "Preço: menor → maior" },
-  { value: "name_asc", label: "Nome A → Z" },
-  { value: "favorites", label: "Favoritas primeiro" },
+  { value: "custom", label: t("Personalizado") },
+  { value: "date_desc", label: t("Mais recentes") },
+  { value: "date_asc", label: t("Mais antigas") },
+  { value: "price_desc", label: t("Preço: maior → menor") },
+  { value: "price_asc", label: t("Preço: menor → maior") },
+  { value: "name_asc", label: t("Nome A → Z") },
+  { value: "favorites", label: t("Favoritas primeiro") },
 ];
 
 // ─── Sortable wrappers ────────────────────────────────────────────────────────
@@ -93,7 +95,7 @@ const SortableGridItem = ({
       <button
         {...attributes}
         {...listeners}
-        aria-label="Arrastar para reordenar"
+        aria-label={t("Arrastar para reordenar")}
         className="absolute top-1 left-1 z-10 h-11 w-11 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
         onClick={(e) => e.stopPropagation()}
         style={{ WebkitUserSelect: "none", userSelect: "none" }}
@@ -132,7 +134,7 @@ const SortableListItem = ({
       <button
         {...attributes}
         {...listeners}
-        aria-label="Arrastar para reordenar"
+        aria-label={t("Arrastar para reordenar")}
         className="shrink-0 h-11 w-11 flex items-center justify-center text-muted-foreground touch-none cursor-grab active:cursor-grabbing"
         onClick={(e) => e.stopPropagation()}
       >
@@ -152,9 +154,11 @@ const Library = () => {
   const { user } = useAuth();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [search, setSearch] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("Todas");
+  const [selectedCategory, setSelectedCategory] = useState(ALL);
   const [sortBy, setSortBy] = useState("custom");
 
   const sensors = useSensors(
@@ -192,16 +196,18 @@ const Library = () => {
         }
         const mapped = (productsRes.data as any[]).map((p) => ({
           ...p,
+          category: normalizeCategory(p.category),
           current_color: currentByProduct[p.id] ?? null,
         }));
-        mapped.sort((a, b) => (a.sort_order ?? 9999) - (b.sort_order ?? 9999));
+        mapped.sort((a, b) => (a.sort_order ?? 1e9) - (b.sort_order ?? 1e9) || a.created_at.localeCompare(b.created_at));
         setProducts(mapped);
         setCache(cacheKey, mapped);
-      }
+        setFailed(false);
+      } else setFailed(!cached); // sem rede e sem cópia local: antes dizia "coleção vazia"
       setLoading(false);
     };
     fetchProducts();
-  }, [user]);
+  }, [user, attempt]);
 
   const filtered = useMemo(() => {
     let result = [...products];
@@ -211,7 +217,7 @@ const Library = () => {
         (p) => p.name.toLowerCase().includes(q) || p.brand.toLowerCase().includes(q)
       );
     }
-    if (selectedCategory !== "Todas") {
+    if (selectedCategory !== ALL) {
       result = result.filter((p) => p.category === selectedCategory);
     }
     if (sortBy !== "custom") {
@@ -221,7 +227,7 @@ const Library = () => {
           case "date_asc": return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
           case "price_desc": return b.purchase_price - a.purchase_price;
           case "price_asc": return a.purchase_price - b.purchase_price;
-          case "name_asc": return a.name.localeCompare(b.name);
+          case "name_asc": return a.name.localeCompare(b.name, locale);
           case "favorites": return (b.is_favorite ? 1 : 0) - (a.is_favorite ? 1 : 0);
           default: return 0;
         }
@@ -230,15 +236,13 @@ const Library = () => {
     return result;
   }, [products, search, selectedCategory, sortBy]);
 
-  const isDraggable = sortBy === "custom" && !search.trim() && selectedCategory === "Todas";
+  const isDraggable = sortBy === "custom" && !search.trim() && selectedCategory === ALL;
 
   const persistOrder = useCallback(
     async (orderedIds: string[]) => {
       if (!user) return;
-      const updates = orderedIds.map((id, i) =>
-        supabase.from("products" as any).update({ sort_order: i + 1 } as any).eq("id", id).eq("user_id", user.id)
-      );
-      await Promise.all(updates);
+      const { error } = await (supabase.rpc as any)("reorder_products", { p_ids: orderedIds });
+      if (error) toast.error(errorMessage(error, "Não foi possível salvar a nova ordem."));
     },
     [user]
   );
@@ -247,16 +251,17 @@ const Library = () => {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
 
-    setProducts((prev) => {
-      const oldIndex = prev.findIndex((p) => p.id === active.id);
-      const newIndex = prev.findIndex((p) => p.id === over.id);
-      const next = arrayMove(prev, oldIndex, newIndex);
-      persistOrder(next.map((p) => p.id));
-      return next;
-    });
+    const next = arrayMove(
+      products,
+      products.findIndex((p) => p.id === active.id),
+      products.findIndex((p) => p.id === over.id),
+    ).map((p, i) => ({ ...p, sort_order: i + 1 }));
+    setProducts(next);
+    if (user) setCache(`library:${user.id}`, next);
+    void persistOrder(next.map((p) => p.id));
   };
 
-  const isEmpty = !loading && products.length === 0;
+  const isEmpty = !loading && !failed && products.length === 0;
   const noResults = !loading && products.length > 0 && filtered.length === 0;
 
   return (
@@ -264,7 +269,7 @@ const Library = () => {
       {/* Header */}
       <header
         className="sticky top-0 z-40 glass-header"
-        style={{ paddingTop: "env(safe-area-inset-top)" }}
+        style={{ paddingTop: "var(--sat)" }}
       >
         <div className="max-w-lg mx-auto px-3 h-14 flex items-center justify-between">
           <div className="pl-3">
@@ -278,7 +283,7 @@ const Library = () => {
           <div className="flex items-center gap-1">
             <IconButton
               onClick={() => setViewMode(viewMode === "grid" ? "list" : "grid")}
-              aria-label={viewMode === "grid" ? "Mudar para lista" : "Mudar para grade"}
+              aria-label={viewMode === "grid" ? t("Mudar para lista") : t("Mudar para grade")}
             >
               {viewMode === "grid"
                 ? <List className="w-[18px] h-[18px]" strokeWidth={1.7} />
@@ -286,7 +291,7 @@ const Library = () => {
             </IconButton>
             <IconButton
               onClick={() => navigate("/add-product")}
-              aria-label="Adicionar produto"
+              aria-label={t("Adicionar produto")}
               variant="neu"
             >
               <Plus className="w-5 h-5" strokeWidth={2} />
@@ -300,7 +305,7 @@ const Library = () => {
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" strokeWidth={1.5} />
           <input
-            placeholder="Buscar por nome ou marca…"
+            placeholder={t("Buscar por nome ou marca…")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             enterKeyHint="search"
@@ -309,7 +314,7 @@ const Library = () => {
           {search && (
             <button
               onClick={() => setSearch("")}
-              aria-label="Limpar busca"
+              aria-label={t("Limpar busca")}
               className="absolute right-1 top-1/2 -translate-y-1/2 h-11 w-11 flex items-center justify-center text-muted-foreground active:scale-95 transition-transform"
             >
               <X className="w-4 h-4" />
@@ -319,7 +324,7 @@ const Library = () => {
 
         <div className="flex items-center gap-2">
           <div className="flex gap-2 overflow-x-auto no-scrollbar flex-1 py-1 -my-1">
-            {CATEGORIES.map((cat) => (
+            {FILTERS.map((cat) => (
               <button
                 key={cat}
                 onClick={() => setSelectedCategory(cat)}
@@ -330,7 +335,7 @@ const Library = () => {
                     : "bg-muted text-muted-foreground"
                 }`}
               >
-                {cat}
+                {cat === ALL ? t(ALL) : categoryLabel(cat)}
               </button>
             ))}
           </div>
@@ -338,7 +343,7 @@ const Library = () => {
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
-                aria-label="Ordenar produtos"
+                aria-label={t("Ordenar produtos")}
                 className={`shrink-0 h-11 w-11 flex items-center justify-center rounded-full transition-colors active:scale-95 ${
                   sortBy !== "custom" ? "bg-foreground text-btn-dark-fg" : "bg-muted text-muted-foreground"
                 }`}
@@ -352,7 +357,7 @@ const Library = () => {
                   <DropdownMenuRadioItem key={opt.value} value={opt.value} className="text-sm font-body py-2.5">
                     {opt.label}
                     {opt.value === "custom" && (
-                      <span className="ml-1.5 text-[10px] text-muted-foreground">arraste ✦</span>
+                      <span className="ml-1.5 text-[10px] text-muted-foreground">{t("arraste ✦")}</span>
                     )}
                   </DropdownMenuRadioItem>
                 ))}
@@ -365,7 +370,7 @@ const Library = () => {
         {isDraggable && products.length > 1 && (
           <p className="font-body text-[11px] text-muted-foreground flex items-center gap-1.5">
             <GripVertical className="w-3 h-3" strokeWidth={1.5} />
-            Segure e arraste para reordenar
+            {t("Segure e arraste para reordenar")}
           </p>
         )}
       </div>
@@ -381,19 +386,26 @@ const Library = () => {
         </div>
       )}
 
+      {failed && !loading && (
+        <div className="flex flex-col items-center px-6 pt-24 text-center">
+          <p className="font-body text-[14px] text-muted-foreground mb-4">{t("Não foi possível carregar sua coleção.")}</p>
+          <Button onClick={() => { setLoading(true); setAttempt((n) => n + 1); }}>{t("Tentar novamente")}</Button>
+        </div>
+      )}
+
       {/* Empty State */}
       {isEmpty && (
         <div className="flex flex-col items-center justify-center px-6 pt-32 animate-fade-in text-center">
           <div className="w-16 h-16 rounded-xl bg-muted flex items-center justify-center mb-6">
             <Sparkles className="w-7 h-7 text-primary" />
           </div>
-          <h2 className="font-display text-[20px] font-normal text-foreground mb-3">Sua coleção está vazia</h2>
+          <h2 className="font-display text-[20px] font-normal text-foreground mb-3">{t("Sua coleção está vazia")}</h2>
           <p className="font-body font-light text-[14px] text-muted-foreground leading-relaxed max-w-[240px] mb-8">
-            Comece a construir sua biblioteca de beleza adicionando seu primeiro produto
+            {t("Comece a construir sua biblioteca de beleza adicionando seu primeiro produto")}
           </p>
           <Button onClick={() => navigate("/add-product")} className="gap-2 px-8">
             <Plus className="w-4 h-4" />
-            Adicionar primeiro produto
+            {t("Adicionar primeiro produto")}
           </Button>
         </div>
       )}
@@ -401,12 +413,12 @@ const Library = () => {
       {/* No results */}
       {noResults && (
         <div className="flex flex-col items-center justify-center px-6 pt-24 text-center">
-          <p className="font-body text-[14px] text-muted-foreground">Nenhum produto encontrado</p>
+          <p className="font-body text-[14px] text-muted-foreground">{t("Nenhum produto encontrado")}</p>
           <button
-            onClick={() => { setSearch(""); setSelectedCategory("Todas"); }}
+            onClick={() => { setSearch(""); setSelectedCategory(ALL); }}
             className="font-body text-[13px] text-foreground mt-2 underline underline-offset-2"
           >
-            Limpar filtros
+            {t("Limpar filtros")}
           </button>
         </div>
       )}
@@ -415,8 +427,8 @@ const Library = () => {
       {!loading && filtered.length > 0 && (
         <div className="max-w-lg mx-auto px-5 pt-6 pb-2 animate-fade-in">
           <p className="font-body text-[11px] text-muted-foreground uppercase tracking-[0.08em] mb-5">
-            {filtered.length} produto{filtered.length !== 1 ? "s" : ""}
-            {selectedCategory !== "Todas" && ` · ${selectedCategory}`}
+            {tn(filtered.length, "{n} produto", "{n} produtos")}
+            {selectedCategory !== ALL && ` · ${categoryLabel(selectedCategory)}`}
           </p>
 
           {isDraggable ? (

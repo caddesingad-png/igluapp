@@ -56,10 +56,11 @@ const ShimmerImage = ({
 }: ShimmerImageProps) => {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState(false);
+  const [plain, setPlain] = useState(false);
 
   const srcSet = useMemo(
-    () => (responsive ? buildSrcSet(src) : undefined),
-    [src, responsive]
+    () => (responsive && !plain ? buildSrcSet(src) : undefined),
+    [src, responsive, plain]
   );
 
   if (error) {
@@ -96,7 +97,8 @@ const ShimmerImage = ({
         width={width}
         height={height}
         onLoad={() => setLoaded(true)}
-        onError={() => setError(true)}
+        // O redimensionamento só existe em planos pagos do Supabase: sem ele, usa a foto original.
+        onError={() => (srcSet ? setPlain(true) : setError(true))}
       />
     </>
   );

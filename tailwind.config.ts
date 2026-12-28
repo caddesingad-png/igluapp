@@ -96,9 +96,9 @@ export default {
         "glass-lg": "var(--shadow-glass-lg)",
       },
       fontFamily: {
-        display: ["'Plus Jakarta Sans'", "system-ui", "sans-serif"],
-        body: ["'Plus Jakarta Sans'", "system-ui", "sans-serif"],
-        sans: ["'Plus Jakarta Sans'", "system-ui", "sans-serif"],
+        display: ["'Plus Jakarta Sans Variable'", "system-ui", "sans-serif"],
+        body: ["'Plus Jakarta Sans Variable'", "system-ui", "sans-serif"],
+        sans: ["'Plus Jakarta Sans Variable'", "system-ui", "sans-serif"],
       },
       keyframes: {
         "accordion-down": {

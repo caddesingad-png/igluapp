@@ -6,6 +6,10 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { shareSet } from "@/lib/shareSet";
 import { useToast } from "@/hooks/use-toast";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import ModerationMenu from "@/components/ModerationMenu";
+import { errorMessage, fetchSetProducts } from "@/lib/api";
+import { t, tn } from "@/lib/i18n";
 import SkeletonSetDetail from "@/components/SkeletonSetDetail";
 
 interface SetLayer {
@@ -55,15 +59,14 @@ const SetDetail = () => {
   const [likesCount, setLikesCount] = useState(0);
   const [followed, setFollowed] = useState(false);
   const [layers, setLayers] = useState<SetLayer[]>([]);
+  const [confirmShare, setConfirmShare] = useState(false);
 
   useEffect(() => {
     if (!id) return;
     const load = async () => {
       const [setRes, prodRes] = await Promise.all([
-        (supabase.from("sets" as any) as any).select("*").eq("id", id).single(),
-        (supabase.from("set_products" as any) as any)
-          .select("product_id, products(id, name, brand, category, photo_url)")
-          .eq("set_id", id),
+        (supabase.from("sets" as any) as any).select("*").eq("id", id).maybeSingle(),
+        fetchSetProducts([id]),
       ]);
 
       if (setRes.data) {
@@ -74,7 +77,7 @@ const SetDetail = () => {
           .from("profiles_public" as any) as any)
           .select("display_name, avatar_url")
           .eq("user_id", setRes.data.user_id)
-          .single();
+          .maybeSingle();
         if (profileData) setCreator(profileData);
 
         if (user && user.id !== setRes.data.user_id) {
@@ -89,9 +92,8 @@ const SetDetail = () => {
         }
       }
 
-      if (prodRes.data) {
-        setProducts((prodRes.data as any[]).map((r) => r.products).filter(Boolean));
-      }
+      if (setRes.error) toast({ title: errorMessage(setRes.error), variant: "destructive" });
+      setProducts(prodRes.map((r) => ({ id: r.product_id, name: r.name, brand: r.brand, category: r.category, photo_url: r.photo_url })));
 
       // Load layers
       const { data: layerData } = await (supabase.from("set_layers" as any) as any)
@@ -103,12 +105,14 @@ const SetDetail = () => {
       setLoading(false);
     };
     load();
-  }, [id, user]);
+  }, [id, user, toast]);
 
-  const handleShare = async () => {
+  const handleShare = async (confirmed = false) => {
     if (!set) return;
     if (!set.is_public) {
-      await (supabase.from("sets" as any) as any).update({ is_public: true }).eq("id", set.id);
+      if (!confirmed) { setConfirmShare(true); return; }
+      const { error } = await (supabase.from("sets" as any) as any).update({ is_public: true }).eq("id", set.id);
+      if (error) { toast({ title: errorMessage(error), variant: "destructive" }); return; }
       setSet((s) => s ? { ...s, is_public: true } : s);
     }
     await shareSet({ id: set.id, name: set.name, toast });
@@ -119,10 +123,13 @@ const SetDetail = () => {
     const wasLiked = liked;
     setLiked(!wasLiked);
     setLikesCount((c) => c + (wasLiked ? -1 : 1));
-    if (wasLiked) {
-      await (supabase.from("set_likes" as any) as any).delete().eq("user_id", user.id).eq("set_id", set.id);
-    } else {
-      await (supabase.from("set_likes" as any) as any).insert({ user_id: user.id, set_id: set.id });
+    const table = supabase.from("set_likes" as any) as any;
+    const { error } = wasLiked
+      ? await table.delete().eq("user_id", user.id).eq("set_id", set.id)
+      : await table.insert({ user_id: user.id, set_id: set.id });
+    if (error && error.code !== "23505") {
+      setLiked(wasLiked);
+      setLikesCount((c) => c + (wasLiked ? 1 : -1));
     }
   };
 
@@ -130,11 +137,11 @@ const SetDetail = () => {
     if (!user || !set) return;
     const wasFollowed = followed;
     setFollowed(!wasFollowed);
-    if (wasFollowed) {
-      await (supabase.from("user_follows" as any) as any).delete().eq("follower_id", user.id).eq("following_id", set.user_id);
-    } else {
-      await (supabase.from("user_follows" as any) as any).insert({ follower_id: user.id, following_id: set.user_id });
-    }
+    const table = supabase.from("user_follows" as any) as any;
+    const { error } = wasFollowed
+      ? await table.delete().eq("follower_id", user.id).eq("following_id", set.user_id)
+      : await table.insert({ follower_id: user.id, following_id: set.user_id });
+    if (error && error.code !== "23505") setFollowed(wasFollowed);
   };
 
   if (loading) {
@@ -144,7 +151,7 @@ const SetDetail = () => {
   if (!set) {
     return (
       <div className="min-h-dvh flex items-center justify-center bg-background">
-        <p className="font-body text-muted-foreground">Set não encontrado.</p>
+        <p className="font-body text-muted-foreground">{t("Set não encontrado.")}</p>
       </div>
     );
   }
@@ -152,16 +159,16 @@ const SetDetail = () => {
   const isOwner = user?.id === set.user_id;
 
   return (
-    <div className="min-h-dvh pb-10 bg-background">
-      <header className="sticky top-0 z-40 glass-header " style={{ height: "calc(56px + env(safe-area-inset-top))", paddingTop: "env(safe-area-inset-top)" }}>
+    <div className="min-h-dvh pb-nav bg-background">
+      <header className="sticky top-0 z-40 glass-header " style={{ height: "calc(56px + var(--sat))", paddingTop: "var(--sat)" }}>
         <div className="flex items-center justify-between max-w-lg mx-auto px-4 h-full">
-          <button onClick={() => navigate(-1)} className="w-8 h-8 flex items-center justify-center text-foreground">
+          <button aria-label={t("Voltar")} onClick={() => navigate(-1)} className="w-11 h-11 -ml-2 flex items-center justify-center text-foreground">
             <ArrowLeft className="w-[20px] h-[20px]" strokeWidth={1.5} />
           </button>
 
           <div className="flex items-center gap-1">
             {!isOwner && user && (
-              <button onClick={toggleLike} className="flex items-center gap-1 px-3 py-1.5 rounded-md transition-colors">
+              <button aria-label={t("Curtir")} aria-pressed={liked} onClick={toggleLike} className="min-h-[44px] flex items-center gap-1 px-3 py-1.5 rounded-md transition-colors">
                 <Heart
                   className={`w-[18px] h-[18px] transition-all ${liked ? "fill-primary text-primary" : "text-muted-foreground"}`}
                   strokeWidth={1.5}
@@ -169,15 +176,16 @@ const SetDetail = () => {
                 <span className="font-body text-[12px] text-muted-foreground">{likesCount}</span>
               </button>
             )}
+            <ModerationMenu authorId={set.user_id} setId={set.id} onBlocked={() => navigate("/sets", { replace: true })} />
             {isOwner && (
               <>
                 <span className="font-body text-[12px] text-muted-foreground flex items-center gap-1 px-2">
                   <Heart className="w-3.5 h-3.5" strokeWidth={1.5} /> {likesCount}
                 </span>
-                <button onClick={handleShare} className="w-8 h-8 flex items-center justify-center text-foreground">
+                <button aria-label={t("Compartilhar set")} onClick={() => handleShare()} className="w-11 h-11 flex items-center justify-center text-foreground">
                   <Share2 className="w-[18px] h-[18px]" strokeWidth={1.5} />
                 </button>
-                <button onClick={() => navigate(`/sets/${set.id}/edit`)} className="w-8 h-8 flex items-center justify-center text-foreground">
+                <button aria-label={t("Editar set")} onClick={() => navigate(`/sets/${set.id}/edit`)} className="w-11 h-11 flex items-center justify-center text-foreground">
                   <Pencil className="w-[18px] h-[18px]" strokeWidth={1.5} />
                 </button>
               </>
@@ -186,6 +194,17 @@ const SetDetail = () => {
         </div>
       </header>
 
+      <ConfirmDialog
+        open={confirmShare} onOpenChange={setConfirmShare}
+        title={t("Tornar este SET público?")}
+        description={t("Para compartilhar, o SET precisa ser público. Ele também poderá aparecer em Descobrir. Preços e notas dos produtos continuam privados.")}
+        confirmLabel={t("Tornar público")} onConfirm={() => handleShare(true)}
+      />
+      {isOwner && (set as any).hidden_at && (
+        <p className="max-w-lg mx-auto mt-4 px-6 font-body text-[13px] text-destructive">
+          {t("Este SET foi ocultado para outras pessoas após denúncias e está em análise.")}
+        </p>
+      )}
       <div className="max-w-lg mx-auto">
         {set.photo_url && (
           <div className="flex justify-center px-6 pt-6">
@@ -202,7 +221,7 @@ const SetDetail = () => {
             ) : (
               <Lock className="w-3.5 h-3.5 text-muted-foreground" strokeWidth={1.5} />
             )}
-            <span className="label-overline">{set.is_public ? "Set público" : "Set privado"}</span>
+            <span className="label-overline">{set.is_public ? t("Set público") : t("Set privado")}</span>
           </div>
           <h1 className="font-display text-[26px] font-normal text-foreground">{set.name}</h1>
           {set.occasion && <p className="font-body font-light text-[14px] text-muted-foreground mt-1">{set.occasion}</p>}
@@ -214,7 +233,7 @@ const SetDetail = () => {
                 className="flex items-center gap-2.5"
                 onClick={() => set && navigate(`/user/${set.user_id}`)}
               >
-                <div className="w-9 h-9 rounded-full bg-muted flex items-center justify-center overflow-hidden">
+                <div className="w-9 h-9 rounded-full bg-muted flex items-center justify-center overflow-hidden relative">
                   {creator.avatar_url ? (
                     <ShimmerImage src={creator.avatar_url} alt="" className="w-full h-full object-cover" />
                   ) : (
@@ -224,8 +243,8 @@ const SetDetail = () => {
                   )}
                 </div>
                 <div className="text-left">
-                  <p className="font-body font-medium text-[13px] text-foreground">{creator.display_name || "Usuária"}</p>
-                  <p className="label-overline">Criadora</p>
+                  <p className="font-body font-medium text-[13px] text-foreground">{creator.display_name || t("Usuária")}</p>
+                  <p className="label-overline">{t("Criadora")}</p>
                 </div>
               </button>
               {user && (
@@ -238,9 +257,9 @@ const SetDetail = () => {
                   }`}
                 >
                   {followed ? (
-                    <><UserCheck className="w-3 h-3" /> Seguindo</>
+                    <><UserCheck className="w-3 h-3" />{" "}{t("Seguindo")}</>
                   ) : (
-                    <><UserPlus className="w-3 h-3" /> Seguir</>
+                    <><UserPlus className="w-3 h-3" />{" "}{t("Seguir")}</>
                   )}
                 </button>
               )}
@@ -250,7 +269,7 @@ const SetDetail = () => {
 
         <div className="px-6">
           <p className="label-overline mb-3">
-            {products.length} produto{products.length !== 1 ? "s" : ""}
+            {tn(products.length, "{n} produto", "{n} produtos")}
           </p>
           <div className="space-y-2">
             {products.map((p) => (
@@ -274,7 +293,7 @@ const SetDetail = () => {
               </button>
             ))}
             {products.length === 0 && (
-              <p className="font-body font-light text-[13px] text-muted-foreground py-4 text-center">Nenhum produto neste set ainda.</p>
+              <p className="font-body font-light text-[13px] text-muted-foreground py-4 text-center">{t("Nenhum produto neste set ainda.")}</p>
             )}
           </div>
         </div>
@@ -283,7 +302,7 @@ const SetDetail = () => {
         {layers.length > 0 && (
           <div className="px-6 mt-6">
             <p className="label-overline mb-4">
-              Camadas
+              {t("Camadas")}
             </p>
 
             <div className="relative">
@@ -313,7 +332,7 @@ const SetDetail = () => {
                             {layer.layer_order}
                           </span>
                           <p className="font-body text-[13px] font-medium text-foreground uppercase tracking-[0.05em]">
-                            {layer.layer_name}
+                            {t(layer.layer_name)}
                           </p>
                         </div>
 

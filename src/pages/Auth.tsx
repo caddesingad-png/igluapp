@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { lovable } from "@/integrations/lovable";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,9 @@ import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 import PasswordStrength from "@/components/PasswordStrength";
 import igluLogo from "@/assets/iglu-logo.svg";
+import { appOrigin, isNative } from "@/lib/native";
+import { MIN_PASSWORD } from "@/lib/passwordStrength";
+import { t } from "@/lib/i18n";
 
 const translateError = (msg: string): string => {
   const m = (msg || "").toLowerCase();
@@ -18,31 +21,36 @@ const translateError = (msg: string): string => {
     m.includes("networkerror") ||
     m.includes("network request failed")
   )
-    return "Serviço temporariamente indisponível. Verifique sua conexão e tente novamente em instantes.";
-  if (m.includes("invalid login credentials")) return "E-mail ou senha incorretos.";
+    return t("Serviço temporariamente indisponível. Verifique sua conexão e tente novamente em instantes.");
+  if (m.includes("invalid login credentials")) return t("E-mail ou senha incorretos.");
 
-  if (m.includes("user already registered")) return "Esta conta já existe. Faça login.";
-  if (m.includes("email not confirmed")) return "Confirme seu e-mail antes de entrar.";
-  if (m.includes("password should be at least")) return "A senha deve ter pelo menos 6 caracteres.";
+  if (m.includes("user already registered")) return t("Esta conta já existe. Faça login.");
+  if (m.includes("email not confirmed")) return t("Confirme seu e-mail antes de entrar.");
+  if (m.includes("banned")) return t("Esta conta está em processo de exclusão e não pode mais ser acessada.");
+  if (m.includes("password should be at least")) return t("A senha deve ter pelo menos 8 caracteres.");
   if (m.includes("pwned") || m.includes("compromised") || m.includes("leaked"))
-    return "Esta senha já apareceu em vazamentos públicos. Escolha outra mais segura.";
+    return t("Esta senha já apareceu em vazamentos públicos. Escolha outra mais segura.");
   if (m.includes("rate limit") || m.includes("over_email_send_rate"))
-    return "Muitas tentativas. Aguarde um momento.";
+    return t("Muitas tentativas. Aguarde um momento.");
   if (m.includes("popup_closed") || m.includes("user_cancelled") || m.includes("cancelled"))
-    return "Login cancelado.";
+    return t("Login cancelado.");
   if (m.includes("popup_blocked"))
-    return "Seu navegador bloqueou o popup. Permita popups e tente novamente.";
+    return t("Seu navegador bloqueou o popup. Permita popups e tente novamente.");
   if (m.includes("redirect_uri") || m.includes("redirect uri"))
-    return "Configuração de redirecionamento inválida. Tente novamente.";
-  return msg || "Algo deu errado. Tente novamente.";
+    return t("Configuração de redirecionamento inválida. Tente novamente.");
+  return t("Algo deu errado. Tente novamente.");
 };
 
 type Provider = "google" | "apple";
 
 const Auth = () => {
-  const [searchParams] = useSearchParams();
-  const [isLogin, setIsLogin] = useState(searchParams.get("signup") !== "1");
-  const [email, setEmail] = useState("");
+  // O modo e o e-mail sobrevivem a uma visita aos Termos ou à recuperação de senha.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const isLogin = searchParams.get("signup") !== "1";
+  const setIsLogin = (login: boolean) => setSearchParams(login ? {} : { signup: "1" }, { replace: true });
+  const [email, setEmailState] = useState(() => sessionStorage.getItem("iglu-email") ?? "");
+  const setEmail = (v: string) => { setEmailState(v); sessionStorage.setItem("iglu-email", v); };
   const [password, setPassword] = useState("");
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -52,21 +60,11 @@ const Auth = () => {
   const [resending, setResending] = useState(false);
   const emailRef = useRef<HTMLInputElement>(null);
 
-  // Sempre redireciona para o domínio público do app, nunca para a URL do preview/editor.
-  const getAppOrigin = () => {
-    const origin = window.location.origin;
-    if (origin.includes("id-preview--") || origin.includes("lovableproject.com")) {
-      return "https://igluapp.lovable.app";
-    }
-    return origin;
-  };
+  const getCallbackUrl = () => `${appOrigin()}/auth/callback`;
 
-  const getCallbackUrl = () => `${getAppOrigin()}/auth/callback`;
-
-  // Auto-focus no e-mail quando a tela monta
+  // Auto-focus só no computador: no celular o teclado cobriria os botões de login.
   useEffect(() => {
-    const t = setTimeout(() => emailRef.current?.focus(), 100);
-    return () => clearTimeout(t);
+    if (window.matchMedia("(pointer: fine)").matches) emailRef.current?.focus();
   }, []);
 
   // Cooldown do reenvio
@@ -76,20 +74,11 @@ const Auth = () => {
     return () => clearInterval(id);
   }, [resendCooldown]);
 
-  // Reset do botão "reenviar" quando alterna login/signup
-  useEffect(() => {
-    setNeedsConfirmation(false);
-  }, [isLogin]);
-
   const handleOAuth = async (provider: Provider) => {
-    if (!isLogin && !acceptedTerms) {
-      toast.error("Aceite os Termos de Uso e a Política de Privacidade para continuar.");
-      return;
-    }
     setOauthLoading(provider);
     try {
       const result = await lovable.auth.signInWithOAuth(provider, {
-        redirect_uri: getAppOrigin(),
+        redirect_uri: appOrigin(),
       });
       if (result.error) {
         toast.error(translateError(result.error.message || `Falha ao entrar com ${provider}.`));
@@ -106,7 +95,7 @@ const Auth = () => {
     if (resendCooldown > 0 || resending) return;
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail) {
-      toast.error("Informe seu e-mail.");
+      toast.error(t("Informe seu e-mail."));
       return;
     }
     setResending(true);
@@ -117,7 +106,7 @@ const Auth = () => {
         options: { emailRedirectTo: getCallbackUrl() },
       });
       if (error) throw error;
-      toast.success("E-mail de confirmação reenviado. Confira sua caixa de entrada.");
+      toast.success(t("E-mail de confirmação reenviado. Confira sua caixa de entrada."));
       setResendCooldown(60);
     } catch (err: any) {
       toast.error(translateError(err.message));
@@ -129,7 +118,7 @@ const Auth = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isLogin && !acceptedTerms) {
-      toast.error("Aceite os Termos de Uso e a Política de Privacidade para continuar.");
+      toast.error(t("Aceite os Termos de Uso e a Política de Privacidade para continuar."));
       return;
     }
     setLoading(true);
@@ -148,7 +137,9 @@ const Auth = () => {
           }
           throw error;
         }
-        toast.success("Bem-vinda de volta! 💄");
+        sessionStorage.removeItem("iglu-email");
+        toast.success(t("Bem-vinda de volta! 💄"));
+        navigate("/library", { replace: true });
       } else {
         const { data, error } = await supabase.auth.signUp({
           email: cleanEmail,
@@ -163,14 +154,18 @@ const Auth = () => {
 
         if (identitiesEmpty) {
           toast.info(
-            "Este e-mail já tem uma conta. Faça login ou recupere sua senha."
+            t("Este e-mail já tem uma conta. Faça login ou recupere sua senha.")
           );
           setIsLogin(true);
           setPassword("");
           return;
         }
 
-        toast.success("Confira seu e-mail para confirmar a conta ✨");
+        if (data.session) return; // confirmação de e-mail desligada: já entrou
+        toast.success(t("Confira seu e-mail para confirmar a conta ✨"), { duration: 10000 });
+        setPassword("");
+        setIsLogin(true);
+        setNeedsConfirmation(true);
       }
     } catch (error: any) {
       toast.error(translateError(error.message));
@@ -182,7 +177,7 @@ const Auth = () => {
   const anyLoading = loading || oauthLoading !== null;
 
   return (
-    <div className="min-h-dvh flex flex-col items-center justify-center px-6 py-10 bg-background safe-top safe-bottom safe-x">
+    <div className="min-h-dvh flex flex-col items-center justify-center bg-background screen-pad">
       <div className="w-full max-w-sm animate-fade-in">
         <div className="text-center mb-10">
           <img
@@ -195,11 +190,13 @@ const Auth = () => {
             }}
           />
           <p className="font-body font-light text-[14px] text-muted-foreground">
-            {isLogin ? "Entre na sua conta" : "Crie sua conta gratuita"}
+            {isLogin ? t("Entre na sua conta") : t("Crie sua conta gratuita")}
           </p>
         </div>
 
-        {/* OAuth buttons */}
+        {/* Login social: o fluxo do Lovable depende do domínio do site e não funciona dentro do app nativo. */}
+        {!isNative && (
+        <>
         <div className="space-y-2.5">
           <button
             type="button"
@@ -217,7 +214,7 @@ const Auth = () => {
                 <path fill="#EA4335" d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 7.29C4.672 5.163 6.656 3.58 9 3.58z" />
               </svg>
             )}
-            {oauthLoading === "google" ? "Aguarde..." : "Continuar com Google"}
+            {oauthLoading === "google" ? t("Aguarde...") : t("Continuar com Google")}
           </button>
 
           <button
@@ -233,22 +230,29 @@ const Auth = () => {
                 <path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z" />
               </svg>
             )}
-            {oauthLoading === "apple" ? "Aguarde..." : "Continuar com Apple"}
+            {oauthLoading === "apple" ? t("Aguarde...") : t("Continuar com Apple")}
           </button>
         </div>
+
+        <p className="font-body text-[11px] text-muted-foreground text-center mt-3">
+          {t("Ao continuar, você aceita os")}{" "}<Link to="/termos" className="underline">{t("Termos de Uso")}</Link> {t("e a")}{" "}
+          <Link to="/privacidade" className="underline">{t("Política de Privacidade")}</Link>.
+        </p>
 
         {/* Divider */}
         <div className="flex items-center gap-3 my-5">
           <div className="flex-1 h-px bg-border" />
           <span className="font-body text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
-            ou
+            {t("ou")}
           </span>
           <div className="flex-1 h-px bg-border" />
         </div>
+        </>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
-            <label className="label-overline block" htmlFor="email">E-mail</label>
+            <label className="label-overline block" htmlFor="email">{t("E-mail")}</label>
             <Input
               ref={emailRef}
               id="email"
@@ -266,7 +270,7 @@ const Auth = () => {
             />
           </div>
           <div className="space-y-1.5">
-            <label className="label-overline block" htmlFor="password">Senha</label>
+            <label className="label-overline block" htmlFor="password">{t("Senha")}</label>
             <Input
               id="password"
               type="password"
@@ -275,7 +279,7 @@ const Auth = () => {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
-              minLength={6}
+              minLength={isLogin ? undefined : MIN_PASSWORD}
               maxLength={72}
             />
             {!isLogin && <PasswordStrength password={password} />}
@@ -287,8 +291,13 @@ const Auth = () => {
                 to="/forgot-password"
                 className="font-body text-[12px] text-muted-foreground hover:text-foreground"
               >
-                Esqueci minha senha
+                {t("Esqueci minha senha")}
               </Link>
+              {isNative && (
+                <p className="font-body text-[12px] text-muted-foreground mt-2 text-left">
+                  {t("Criou a conta com Google ou Apple? Toque em \"Esqueci minha senha\" para criar uma senha e entrar aqui.")}
+                </p>
+              )}
             </div>
           )}
 
@@ -304,13 +313,13 @@ const Auth = () => {
                 htmlFor="terms"
                 className="font-body text-[12px] text-muted-foreground leading-relaxed cursor-pointer"
               >
-                Li e aceito os{" "}
-                <Link to="/termos" className="text-foreground underline underline-offset-2" target="_blank">
-                  Termos de Uso
+                {t("Tenho 13 anos ou mais, li e aceito os")}{" "}
+                <Link to="/termos" className="text-foreground underline underline-offset-2">
+                  {t("Termos de Uso")}
                 </Link>{" "}
-                e a{" "}
-                <Link to="/privacidade" className="text-foreground underline underline-offset-2" target="_blank">
-                  Política de Privacidade
+                {t("e a")}{" "}
+                <Link to="/privacidade" className="text-foreground underline underline-offset-2">
+                  {t("Política de Privacidade")}
                 </Link>
                 .
               </label>
@@ -326,12 +335,12 @@ const Auth = () => {
               {loading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin mr-2" />
-                  Aguarde...
+                  {t("Aguarde...")}
                 </>
               ) : isLogin ? (
-                "Entrar"
+                t("Entrar")
               ) : (
-                "Criar conta"
+                t("Criar conta")
               )}
             </Button>
           </div>
@@ -340,7 +349,7 @@ const Auth = () => {
           {isLogin && needsConfirmation && (
             <div className="mt-3 p-3 rounded-md bg-muted/40 border border-border">
               <p className="font-body text-[12px] text-muted-foreground mb-2">
-                Sua conta ainda não foi confirmada. Não recebeu o e-mail?
+                {t("Sua conta ainda não foi confirmada. Não recebeu o e-mail?")}
               </p>
               <Button
                 type="button"
@@ -350,10 +359,10 @@ const Auth = () => {
                 disabled={resending || resendCooldown > 0}
               >
                 {resending
-                  ? "Enviando..."
+                  ? t("Enviando...")
                   : resendCooldown > 0
-                  ? `Aguarde ${resendCooldown}s`
-                  : "Reenviar e-mail de confirmação"}
+                  ? t("Aguarde {n}s", { n: resendCooldown })
+                  : t("Reenviar e-mail de confirmação")}
               </Button>
             </div>
           )}
@@ -362,10 +371,10 @@ const Auth = () => {
         <p className="text-center mt-6">
           <button
             type="button"
-            onClick={() => setIsLogin(!isLogin)}
+            onClick={() => { setNeedsConfirmation(false); setIsLogin(!isLogin); }}
             className="font-body text-[13px] text-muted-foreground hover:text-foreground"
           >
-            {isLogin ? "Não tem conta? Criar conta" : "Já tem conta? Entrar"}
+            {isLogin ? t("Não tem conta? Criar conta") : t("Já tem conta? Entrar")}
           </button>
         </p>
       </div>

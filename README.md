@@ -1,3 +1,12 @@
+# IGLU
+
+App de coleção de maquiagem (React, Supabase e Capacitor).
+
+- [Como publicar nas lojas](PUBLICAR.md)
+- [O que foi corrigido](CORRECOES.md)
+
+---
+
 # Welcome to your Lovable project
 
 ## Project info

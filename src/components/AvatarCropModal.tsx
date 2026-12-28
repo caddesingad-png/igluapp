@@ -2,6 +2,7 @@ import { useRef, useState, useCallback } from "react";
 import ReactCrop, { type Crop, centerCrop, makeAspectCrop } from "react-image-crop";
 import "react-image-crop/dist/ReactCrop.css";
 import { Check, X } from "lucide-react";
+import { t } from "@/lib/i18n";
 
 interface AvatarCropModalProps {
   imageSrc: string;
@@ -82,14 +83,15 @@ const AvatarCropModal = ({ imageSrc, onConfirm, onCancel }: AvatarCropModalProps
     >
       {/* Header */}
       <div className="w-full max-w-lg flex items-center justify-between px-4 py-3">
-        <button onClick={onCancel} className="w-9 h-9 flex items-center justify-center rounded-full bg-white/10 text-white">
+        <button aria-label={t("Cancelar")} data-overlay onClick={onCancel} className="w-11 h-11 flex items-center justify-center rounded-full bg-white/10 text-white">
           <X className="w-4 h-4" strokeWidth={2} />
         </button>
-        <span className="text-white font-body text-[14px] font-medium">Ajustar foto</span>
+        <span className="text-white font-body text-[14px] font-medium">{t("Ajustar foto")}</span>
         <button
           onClick={handleConfirm}
           disabled={processing || !crop}
-          className="w-9 h-9 flex items-center justify-center rounded-full text-white transition-opacity disabled:opacity-40"
+          aria-label={t("Confirmar")}
+          className="w-11 h-11 flex items-center justify-center rounded-full text-white transition-opacity disabled:opacity-40"
           style={{ backgroundColor: "hsl(var(--primary))" }}
         >
           {processing ? (
@@ -116,14 +118,14 @@ const AvatarCropModal = ({ imageSrc, onConfirm, onCancel }: AvatarCropModalProps
             src={imageSrc}
             onLoad={onImageLoad}
             crossOrigin="anonymous"
-            alt="Crop"
+            alt=""
             style={{ maxHeight: "75vh", maxWidth: "100%", display: "block" }}
           />
         </ReactCrop>
       </div>
 
       <p className="text-white/50 font-body text-[12px] pb-6 pt-3">
-        Arraste para reposicionar · Redimensione o círculo
+        {t("Arraste para reposicionar · Redimensione o círculo")}
       </p>
     </div>
   );

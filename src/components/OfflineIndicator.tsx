@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { WifiOff } from "lucide-react";
+import { t } from "@/lib/i18n";
 
 const OfflineIndicator = () => {
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
@@ -45,10 +46,10 @@ const OfflineIndicator = () => {
       {isOffline ? (
         <>
           <WifiOff className="w-3.5 h-3.5" />
-          Sem conexão — usando dados salvos
+          {t("Sem conexão — usando dados salvos")}
         </>
       ) : (
-        "Conexão restaurada ✓"
+        t("Conexão restaurada ✓")
       )}
     </div>
   );

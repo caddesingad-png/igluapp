@@ -1,8 +1,7 @@
 import { memo } from "react";
-import {
-  Sparkles, FlaskConical, Eye, Wind, Wand2,
-  Layers, Sun, Droplets, Star, Heart, Palette
-} from "lucide-react";
+import { Heart } from "lucide-react";
+import { formatMoney, useCurrency } from "@/lib/currency";
+import { categoryIcon, categoryLabel } from "@/lib/categories";
 import ShimmerImage from "@/components/ShimmerImage";
 
 interface Product {
@@ -15,14 +14,6 @@ interface Product {
   is_favorite?: boolean;
   current_color?: string | null;
 }
-
-const categoryIcons: Record<string, React.ElementType> = {
-  Base: Layers, Batom: Heart, Sombra: Eye, Blush: Sparkles, Máscara: Wand2,
-  Corretivo: FlaskConical, Iluminador: Sun, Contorno: Palette, Primer: Droplets,
-  Fixador: Wind, Outro: Star, Foundation: Layers, Lipstick: Heart, Eyeshadow: Eye,
-  Mascara: Wand2, Concealer: FlaskConical, Highlighter: Sun, Contour: Palette,
-  "Setting Spray": Wind, Other: Star,
-};
 
 const isValidColor = (c: string) => {
   if (!c) return false;
@@ -38,13 +29,14 @@ interface ProductCardProps {
 }
 
 const ProductCard = ({ product, viewMode = "grid", onClick }: ProductCardProps) => {
-  const Icon = categoryIcons[product.category] ?? Star;
+  useCurrency();
+  const Icon = categoryIcon(product.category);
   const hasValidSwatch = product.current_color && isValidColor(product.current_color);
-  const formattedPrice = `R$ ${product.purchase_price.toFixed(2).replace('.', ',')}`;
+  const formattedPrice = formatMoney(product.purchase_price);
 
   if (viewMode === "list") {
     return (
-      <div onClick={onClick} className="surface-porcelain card-press flex items-center gap-4 p-4 cursor-pointer">
+      <div role="button" tabIndex={0} onClick={onClick} onKeyDown={(e) => e.key === "Enter" && onClick?.()} className="surface-porcelain card-press flex items-center gap-4 p-4 cursor-pointer">
         <div
           className="w-14 h-14 rounded-2xl flex items-center justify-center overflow-hidden shrink-0 relative"
           style={{ background: "hsl(28 24% 90%)", boxShadow: "var(--shadow-soft-inset)" }}
@@ -68,7 +60,7 @@ const ProductCard = ({ product, viewMode = "grid", onClick }: ProductCardProps) 
                 boxShadow: "var(--shadow-soft-inset)",
               }}
             >
-              {product.category}
+              {categoryLabel(product.category)}
             </span>
             {hasValidSwatch && (
               <div className="w-3.5 h-3.5 rounded-full shrink-0 shadow-soft-sm" style={{ backgroundColor: product.current_color! }} />
@@ -88,7 +80,7 @@ const ProductCard = ({ product, viewMode = "grid", onClick }: ProductCardProps) 
   }
 
   return (
-    <div onClick={onClick} className="surface-porcelain card-press overflow-hidden cursor-pointer h-full flex flex-col">
+    <div role="button" tabIndex={0} onClick={onClick} onKeyDown={(e) => e.key === "Enter" && onClick?.()} className="surface-porcelain card-press overflow-hidden cursor-pointer h-full flex flex-col">
       {product.photo_url ? (
         <div className="relative aspect-square overflow-hidden" style={{ borderRadius: "20px 20px 0 0", background: "hsl(28 24% 90% / 0.6)" }}>
           <ShimmerImage
@@ -140,7 +132,7 @@ const ProductCard = ({ product, viewMode = "grid", onClick }: ProductCardProps) 
       <div className="p-4 flex-1 flex flex-col">
         <p className="t-brand truncate">{product.brand}</p>
         <p className="t-card-title truncate mt-1 leading-tight">{product.name}</p>
-        <div className="flex items-center justify-between mt-2.5 gap-2">
+        <div className="flex flex-wrap items-center justify-between mt-2.5 gap-x-2 gap-y-1.5">
           <span
             className="px-2.5 py-0.5 rounded-full truncate"
             style={{
@@ -149,7 +141,7 @@ const ProductCard = ({ product, viewMode = "grid", onClick }: ProductCardProps) 
               boxShadow: "var(--shadow-soft-inset)",
             }}
           >
-            {product.category}
+            {categoryLabel(product.category)}
           </span>
           <span className="t-price font-tabular shrink-0">{formattedPrice}</span>
         </div>

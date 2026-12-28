@@ -13,45 +13,25 @@ import {
 } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
 import { cn } from "@/lib/utils";
-import { format, parseISO } from "date-fns";
+import { ptBR, enUS } from "date-fns/locale";
+import { parseDay, toDay, formatDay } from "@/lib/dates";
+import { CATEGORIES, categoryFromTags, categoryLabel, normalizeCategory } from "@/lib/categories";
+import { useCurrency } from "@/lib/currency";
+import { blobToBase64, errorMessage, invokeFunction, removePhoto as deletePhotoFile } from "@/lib/api";
+import { useAiConsent } from "@/hooks/useAiConsent";
+import { language, t } from "@/lib/i18n";
 import { CalendarIcon } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
 import BarcodeScanner from "@/components/BarcodeScanner";
 
-const CATEGORIES = [
-  "Base", "Batom", "Sombra", "Blush", "Máscara",
-  "Corretivo", "Iluminador", "Contorno", "Primer", "Fixador", "Outro",
-];
-
-const PAO_OPTIONS = [
-  { value: "3", label: "3 meses" },
-  { value: "6", label: "6 meses" },
-  { value: "12", label: "12 meses" },
-  { value: "18", label: "18 meses" },
-  { value: "24", label: "24 meses" },
-];
+const PAO_OPTIONS = ["3", "6", "9", "12", "18", "24", "36"];
 
 const FREQUENCY_OPTIONS = ["Diária", "Semanal", "Ocasional"];
 
-const mapCategory = (tags: string[] = []): string => {
-  const joined = tags.join(" ").toLowerCase();
-  if (joined.includes("lipstick") || joined.includes("lip-")) return "Lipstick";
-  if (joined.includes("foundation") || joined.includes("base")) return "Foundation";
-  if (joined.includes("mascara")) return "Mascara";
-  if (joined.includes("eyeshadow") || joined.includes("eye-shadow")) return "Eyeshadow";
-  if (joined.includes("blush")) return "Blush";
-  if (joined.includes("concealer")) return "Concealer";
-  if (joined.includes("highlight")) return "Highlighter";
-  if (joined.includes("contour")) return "Contour";
-  if (joined.includes("primer")) return "Primer";
-  if (joined.includes("setting") || joined.includes("spray")) return "Setting Spray";
-  return "Other";
-};
-
 const FieldLabel = ({ children }: { children: React.ReactNode }) => (
-  <label className="label-overline block mb-2">{children}</label>
+  <p className="label-overline block mb-2">{children}</p>
 );
 
 const AddProduct = () => {
@@ -59,6 +39,9 @@ const AddProduct = () => {
   const { id } = useParams<{ id?: string }>();
   const isEdit = Boolean(id);
   const { user } = useAuth();
+  const currency = useCurrency();
+  const { askConsent, consentDialog } = useAiConsent();
+  const original = useRef<{ price: number; date: string; photo: string | null } | null>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
@@ -84,30 +67,38 @@ const AddProduct = () => {
 
   useEffect(() => {
     if (!isEdit || !id) return;
-    (supabase.from("products" as any) as any)
-      .select("*")
-      .eq("id", id)
-      .single()
-      .then(({ data }: any) => {
-        if (data) {
-          setName(data.name ?? "");
-          setBrand(data.brand ?? "");
-          setCategory(data.category ?? "");
-          setColorCodes(data.color_codes ?? []);
-          setPurchasePrice(data.purchase_price != null ? String(data.purchase_price) : "");
-          setWeightGrams(data.weight_grams != null ? String(data.weight_grams) : "");
-          if (data.purchase_date) setPurchaseDate(parseISO(data.purchase_date));
-          setPaoMonths(data.pao_months ? String(data.pao_months) : "12");
-          setUsageFrequency(data.usage_frequency ?? "Ocasional");
-          setNotes(data.notes ?? "");
-          if (data.photo_url) {
-            setExistingPhotoUrl(data.photo_url);
-            setPhotoPreview(data.photo_url);
-          }
-        }
-        setLoadingProduct(false);
-      });
-  }, [isEdit, id]);
+    let cancelled = false;
+    void (async () => {
+      const [{ data, error }, colors] = await Promise.all([
+        (supabase.from("products" as any) as any).select("*").eq("id", id).maybeSingle(),
+        (supabase.from("product_color_codes" as any) as any).select("code").eq("product_id", id).order("created_at").order("id"),
+      ]);
+      if (cancelled) return;
+      if (error || !data || colors.error) {
+        // Antes a tela abria em branco e salvar apagaria os dados do produto.
+        toast.error(error ? errorMessage(error) : t("Produto não encontrado."));
+        navigate("/library", { replace: true });
+        return;
+      }
+      setName(data.name ?? "");
+      setBrand(data.brand ?? "");
+      setCategory(normalizeCategory(data.category));
+      setColorCodes((colors.data ?? []).map((c: any) => c.code));
+      setPurchasePrice(data.purchase_price != null ? String(data.purchase_price) : "");
+      setWeightGrams(data.weight_grams != null ? String(data.weight_grams) : "");
+      if (data.purchase_date) setPurchaseDate(parseDay(data.purchase_date));
+      setPaoMonths(data.pao_months ? String(data.pao_months) : "12");
+      setUsageFrequency(FREQUENCY_OPTIONS.includes(data.usage_frequency) ? data.usage_frequency : "Ocasional");
+      setNotes(data.notes ?? "");
+      if (data.photo_url) {
+        setExistingPhotoUrl(data.photo_url);
+        setPhotoPreview(data.photo_url);
+      }
+      original.current = { price: Number(data.purchase_price), date: data.purchase_date, photo: data.photo_url };
+      setLoadingProduct(false);
+    })();
+    return () => { cancelled = true; };
+  }, [isEdit, id, navigate]);
 
   const addColorCode = () => {
     const trimmed = colorInput.trim();
@@ -123,12 +114,14 @@ const AddProduct = () => {
 
   const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
+    e.target.value = "";
+    if (!file) return;
+    try {
       const compressed = await compressImage(file);
       setPhoto(compressed);
-      const reader = new FileReader();
-      reader.onloadend = () => setPhotoPreview(reader.result as string);
-      reader.readAsDataURL(compressed);
+      setPhotoPreview(URL.createObjectURL(compressed));
+    } catch {
+      toast.error(t("Não foi possível abrir esta foto. Tente uma imagem JPG ou PNG."));
     }
   };
 
@@ -136,59 +129,26 @@ const AddProduct = () => {
     setPhoto(null);
     setPhotoPreview(null);
     setExistingPhotoUrl(null);
-    if (cameraInputRef.current) cameraInputRef.current.value = "";
-    if (galleryInputRef.current) galleryInputRef.current.value = "";
   };
 
   const handleIdentifyProduct = async () => {
-    const imageSource = photo || (existingPhotoUrl ? existingPhotoUrl : null);
-    if (!imageSource) return;
+    if (!photo && !existingPhotoUrl) return;
+    if (!(await askConsent())) return;
 
     setIdentifying(true);
     try {
-      let base64: string;
-
-      if (imageSource instanceof File) {
-        const compressed = await compressImage(imageSource);
-        base64 = await new Promise<string>((resolve) => {
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            const result = reader.result as string;
-            resolve(result.split(",")[1]);
-          };
-          reader.readAsDataURL(compressed);
-        });
-      } else {
-        // Fetch existing URL and convert
-        const resp = await fetch(imageSource);
-        const blob = await resp.blob();
-        const file = new File([blob], "photo.jpg", { type: blob.type });
-        const compressed = await compressImage(file);
-        base64 = await new Promise<string>((resolve) => {
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            const result = reader.result as string;
-            resolve(result.split(",")[1]);
-          };
-          reader.readAsDataURL(compressed);
-        });
-      }
-
-      const { data, error } = await supabase.functions.invoke("identify-product", {
-        body: { imageBase64: base64 },
-      });
-
-      if (error) throw error;
-
-      if (data?.name) setName(data.name);
-      if (data?.brand) setBrand(data.brand);
-      if (data?.category && CATEGORIES.includes(data.category)) setCategory(data.category);
-      if (data?.color_codes?.length) setColorCodes(data.color_codes);
-
-      toast.success("Produto identificado! Confira os dados. ✨");
+      const source = photo ?? new File([await (await fetch(existingPhotoUrl!)).blob()], "photo");
+      const jpeg = await compressImage(source, { jpeg: true });
+      const data = await invokeFunction<{ name?: string; brand?: string; category?: string; color_codes?: string[] }>(
+        "identify-product", { imageBase64: await blobToBase64(jpeg) },
+      );
+      if (data?.name) setName(data.name.slice(0, 100));
+      if (data?.brand) setBrand(data.brand.slice(0, 100));
+      if (data?.category && (CATEGORIES as readonly string[]).includes(data.category)) setCategory(data.category);
+      if (data?.color_codes?.length) setColorCodes([...new Set(data.color_codes.map((c) => c.trim()).filter(Boolean))]);
+      toast.success(t("Produto identificado! Confira os dados. ✨"));
     } catch (err: any) {
-      console.error("Identify error:", err);
-      toast.error(err?.message || "Não foi possível identificar o produto");
+      toast.error(err?.message || t("Não foi possível identificar o produto na imagem"));
     } finally {
       setIdentifying(false);
     }
@@ -199,20 +159,22 @@ const AddProduct = () => {
     setLookingUp(true);
     try {
       const res = await fetch(
-        `https://world.openbeautyfacts.org/api/v2/product/${barcode}?fields=product_name,brands,categories_tags,image_url`
+        `https://world.openbeautyfacts.org/api/v2/product/${encodeURIComponent(barcode)}?fields=product_name,brands,categories_tags`,
+        { signal: AbortSignal.timeout(12000) },
       );
+      if (!res.ok && res.status !== 404) throw new Error(String(res.status));
       const data = await res.json();
       if (data.status === 1 && data.product) {
         const p = data.product;
         setName(p.product_name || "");
         setBrand(p.brands?.split(",")[0]?.trim() || "");
-        setCategory(mapCategory(p.categories_tags || []));
-        toast.success("Produto encontrado! Confira e complete os dados.");
+        setCategory(categoryFromTags(p.categories_tags));
+        toast.success(t("Produto encontrado! Confira e complete os dados."));
       } else {
-        toast.error("Produto não encontrado. Preencha manualmente.");
+        toast.error(t("Produto não encontrado. Preencha manualmente."));
       }
     } catch {
-      toast.error("Erro ao buscar produto. Preencha manualmente.");
+      toast.error(t("Erro ao buscar produto. Preencha manualmente."));
     } finally {
       setLookingUp(false);
     }
@@ -222,69 +184,106 @@ const AddProduct = () => {
     e.preventDefault();
     if (!user) return;
     if (!name.trim() || !brand.trim() || !category || !purchasePrice) {
-      toast.error("Por favor preencha todos os campos obrigatórios");
+      toast.error(t("Por favor preencha todos os campos obrigatórios"));
       return;
     }
 
+    const price = Number(purchasePrice.replace(",", "."));
+    const weight = weightGrams ? Number(weightGrams.replace(",", ".")) : null;
+    if (!(price >= 0 && price < 1e8) || (weight !== null && !(weight >= 0 && weight < 1e8))) {
+      toast.error(t("Confira o preço e o peso informados."));
+      return;
+    }
+    // Código digitado mas sem tocar no "+": também entra.
+    const colors = [...new Set([...colorCodes, colorInput.trim()].filter(Boolean))];
+
     setSaving(true);
+    let uploaded: string | null = null;
     try {
       let photoUrl: string | null = existingPhotoUrl;
-
       if (photo) {
-        const filePath = `${user.id}/${crypto.randomUUID()}.jpg`;
-        const { error: uploadError } = await supabase.storage.from("product-photos").upload(filePath, photo);
+        const filePath = `${user.id}/${crypto.randomUUID()}.${photo.type === "image/webp" ? "webp" : "jpg"}`;
+        const { error: uploadError } = await supabase.storage.from("product-photos").upload(filePath, photo, { contentType: photo.type });
         if (uploadError) throw uploadError;
-        const { data: urlData } = supabase.storage.from("product-photos").getPublicUrl(filePath);
-        photoUrl = urlData.publicUrl;
+        photoUrl = uploaded = supabase.storage.from("product-photos").getPublicUrl(filePath).data.publicUrl;
       }
 
-      const productPayload = {
+      const day = toDay(purchaseDate);
+      const payload = {
         name: name.trim(),
         brand: brand.trim(),
         category,
-        color_codes: colorCodes,
-        purchase_price: parseFloat(purchasePrice),
-        weight_grams: weightGrams ? parseFloat(weightGrams) : null,
-        purchase_date: format(purchaseDate, "yyyy-MM-dd"),
+        color_codes: colors,
+        purchase_price: price,
+        weight_grams: weight,
+        purchase_date: day,
         pao_months: parseInt(paoMonths),
         usage_frequency: usageFrequency,
         notes: notes.trim() || null,
         photo_url: photoUrl,
       };
 
+      let productId = id;
       if (isEdit && id) {
-        const { error } = await (supabase.from("products" as any) as any)
-          .update(productPayload)
-          .eq("id", id);
+        const { error } = await (supabase.from("products" as any) as any).update(payload).eq("id", id);
         if (error) throw error;
-        toast.success("Produto atualizado! 💄");
-        navigate(`/product/${id}`);
       } else {
-        const { data: productData, error } = await (supabase.from("products" as any) as any)
-          .insert({ user_id: user.id, ...productPayload })
-          .select("id")
-          .single();
+        const { data, error } = await (supabase.from("products" as any) as any)
+          .insert({ user_id: user.id, ...payload }).select("id").single();
         if (error) throw error;
-
-        if (productData?.id) {
-          await supabase.from("purchase_history").insert({
-            user_id: user.id,
-            product_id: productData.id,
-            price: parseFloat(purchasePrice),
-            purchase_date: format(purchaseDate, "yyyy-MM-dd"),
-            color_code: colorCodes[0] || null,
-            notes: null,
-            store: null,
-          });
-        }
-        toast.success("Produto adicionado! 💄");
-        navigate("/library");
+        productId = data.id;
       }
-    } catch (error: any) {
-      toast.error(error.message || "Erro ao salvar produto");
+      uploaded = null; // a foto já pertence ao produto
+
+      const problems = [await syncColors(productId!, colors), await syncPurchase(productId!, price, day, colors[0] ?? null)];
+      if (problems.some(Boolean)) toast.warning(t("Produto salvo, mas parte das cores ou do histórico não foi atualizada. Confira na tela do produto."));
+      else toast.success(isEdit ? t("Produto atualizado! 💄") : t("Produto adicionado! 💄"));
+
+      if (original.current?.photo && original.current.photo !== photoUrl) void deletePhotoFile(original.current.photo);
+      navigate(isEdit ? `/product/${id}` : "/library", { replace: true });
+    } catch (error) {
+      if (uploaded) void deletePhotoFile(uploaded);
+      toast.error(errorMessage(error, "Erro ao salvar produto"));
     } finally {
       setSaving(false);
     }
+  };
+
+  /** Grava as cores na tabela que a tela do produto e a biblioteca realmente leem. */
+  const syncColors = async (productId: string, wanted: string[]) => {
+    const table = () => supabase.from("product_color_codes" as any) as any;
+    const { data: rows, error } = await table().select("id, code, is_current").eq("product_id", productId);
+    if (error) return error;
+    const removed = (rows as any[]).filter((r) => !wanted.includes(r.code));
+    const added = wanted.filter((c) => !(rows as any[]).some((r) => r.code === c));
+    if (removed.length) {
+      const res = await table().delete().in("id", removed.map((r) => r.id));
+      if (res.error) return res.error;
+    }
+    const kept = (rows as any[]).filter((r) => wanted.includes(r.code));
+    const hasCurrent = kept.some((r) => r.is_current);
+    if (added.length) {
+      const res = await table().insert(added.map((code, i) => ({
+        product_id: productId, user_id: user!.id, code, is_current: !hasCurrent && !kept.length && i === 0,
+      })));
+      if (res.error) return res.error;
+    }
+    if (!hasCurrent && kept.length) return (await table().update({ is_current: true }).eq("id", kept[0].id)).error;
+    return null;
+  };
+
+  /** Mantém Finanças igual ao produto: cria a primeira compra ou corrige a que veio do cadastro. */
+  const syncPurchase = async (productId: string, price: number, day: string, color: string | null) => {
+    const table = () => supabase.from("purchase_history" as any) as any;
+    if (!isEdit) {
+      return (await table().insert({ user_id: user!.id, product_id: productId, price, purchase_date: day, color_code: color })).error;
+    }
+    const before = original.current;
+    if (!before || (before.price === price && before.date === day)) return null;
+    const { data, error } = await table().select("id").eq("product_id", productId)
+      .eq("price", before.price).eq("purchase_date", before.date).order("created_at").limit(1);
+    if (error || !data?.length) return error;
+    return (await table().update({ price, purchase_date: day }).eq("id", data[0].id)).error;
   };
 
   const isValid = name.trim() && brand.trim() && category && purchasePrice;
@@ -303,14 +302,15 @@ const AddProduct = () => {
         <BarcodeScanner onDetected={handleBarcodeDetected} onClose={() => setShowScanner(false)} />
       )}
 
+      {consentDialog}
       <div className="min-h-dvh bg-background screen-enter">
-        <header className="sticky top-0 z-40 glass-header " style={{ height: "calc(56px + env(safe-area-inset-top))", paddingTop: "env(safe-area-inset-top)" }}>
+        <header className="sticky top-0 z-40 glass-header " style={{ height: "calc(56px + var(--sat))", paddingTop: "var(--sat)" }}>
           <div className="flex items-center gap-3 max-w-lg mx-auto px-4 h-full">
-            <button onClick={() => navigate(-1)} className="w-8 h-8 flex items-center justify-center text-foreground">
+            <button aria-label={t("Voltar")} onClick={() => navigate(-1)} className="w-11 h-11 -ml-2 flex items-center justify-center text-foreground">
               <ArrowLeft className="w-[20px] h-[20px]" strokeWidth={1.5} />
             </button>
             <h1 className="font-display text-[18px] font-normal text-foreground">
-              {isEdit ? "Editar Produto" : "Adicionar Produto"}
+              {isEdit ? t("Editar Produto") : t("Adicionar Produto")}
             </h1>
           </div>
         </header>
@@ -319,17 +319,18 @@ const AddProduct = () => {
           <div className="space-y-6">
             {/* Photo Upload */}
             <div>
-            <FieldLabel>Foto</FieldLabel>
+            <FieldLabel>{t("Foto")}</FieldLabel>
               <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" onChange={handlePhotoChange} className="hidden" />
               <input ref={galleryInputRef} type="file" accept="image/*" onChange={handlePhotoChange} className="hidden" />
               {photoPreview ? (
                 <div className="flex items-end gap-3">
                   <div className="relative max-w-[160px] rounded-xl overflow-hidden border border-border">
-                    <img src={photoPreview} alt="Preview" className="w-full h-auto block" />
+                    <img src={photoPreview} alt={t("Foto")} className="w-full h-auto block" />
                     <button
                       type="button"
                       onClick={removePhoto}
-                      className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-foreground/80 flex items-center justify-center"
+                      aria-label={t("Remover foto")}
+                      className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-foreground/80 flex items-center justify-center"
                     >
                       <X className="w-3 h-3 text-btn-dark-fg" />
                     </button>
@@ -345,7 +346,7 @@ const AddProduct = () => {
                     ) : (
                       <Sparkles className="w-3.5 h-3.5" />
                     )}
-                    {identifying ? "Identificando…" : "✨ Identificar"}
+                    {identifying ? t("Identificando…") : t("Identificar com IA")}
                   </button>
                 </div>
               ) : (
@@ -356,7 +357,7 @@ const AddProduct = () => {
                     className="flex-1 h-28 rounded-xl border border-dashed border-border flex flex-col items-center justify-center gap-1.5 text-muted-foreground hover:border-foreground/30 transition-colors"
                   >
                     <Camera className="w-6 h-6" strokeWidth={1.5} />
-                    <span className="font-body text-[10px] uppercase tracking-[0.08em]">Câmera</span>
+                    <span className="font-body text-[10px] uppercase tracking-[0.08em]">{t("Câmera")}</span>
                   </button>
                   <button
                     type="button"
@@ -364,7 +365,7 @@ const AddProduct = () => {
                     className="flex-1 h-28 rounded-xl border border-dashed border-border flex flex-col items-center justify-center gap-1.5 text-muted-foreground hover:border-foreground/30 transition-colors"
                   >
                     <Plus className="w-6 h-6" strokeWidth={1.5} />
-                    <span className="font-body text-[10px] uppercase tracking-[0.08em]">Galeria</span>
+                    <span className="font-body text-[10px] uppercase tracking-[0.08em]">{t("Galeria")}</span>
                   </button>
                 </div>
               )}
@@ -373,7 +374,7 @@ const AddProduct = () => {
             {/* Name + barcode */}
             <div>
               <div className="flex items-center justify-between mb-2">
-                <FieldLabel>Nome do Produto *</FieldLabel>
+                <FieldLabel>{t("Nome do Produto *")}</FieldLabel>
                 <button
                   type="button"
                   onClick={() => setShowScanner(true)}
@@ -381,12 +382,12 @@ const AddProduct = () => {
                   disabled={lookingUp}
                 >
                   {lookingUp ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ScanBarcode className="w-3.5 h-3.5" strokeWidth={1.5} />}
-                  {lookingUp ? "Buscando…" : "Escanear"}
+                  {lookingUp ? t("Buscando…") : t("Escanear")}
                 </button>
               </div>
               <Input
                 id="name"
-                placeholder="e.g. Ruby Woo"
+                placeholder={t("ex: Ruby Woo")}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 required
@@ -396,10 +397,10 @@ const AddProduct = () => {
 
             {/* Brand */}
             <div>
-              <FieldLabel>Marca *</FieldLabel>
+              <FieldLabel>{t("Marca *")}</FieldLabel>
               <Input
                 id="brand"
-                placeholder="e.g. MAC Cosmetics"
+                placeholder={t("ex: MAC Cosmetics")}
                 value={brand}
                 onChange={(e) => setBrand(e.target.value)}
                 required
@@ -409,14 +410,14 @@ const AddProduct = () => {
 
             {/* Category */}
             <div>
-              <FieldLabel>Categoria *</FieldLabel>
+              <FieldLabel>{t("Categoria *")}</FieldLabel>
               <Select value={category} onValueChange={setCategory}>
                 <SelectTrigger className="h-[52px] font-body text-[15px] rounded-md border-border bg-card focus:ring-0 focus:border-primary">
-                  <SelectValue placeholder="Selecionar categoria" />
+                  <SelectValue placeholder={t("Selecionar categoria")} />
                 </SelectTrigger>
                 <SelectContent>
                   {CATEGORIES.map((cat) => (
-                    <SelectItem key={cat} value={cat} className="font-body">{cat}</SelectItem>
+                    <SelectItem key={cat} value={cat} className="font-body">{categoryLabel(cat)}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -424,10 +425,10 @@ const AddProduct = () => {
 
             {/* Color Codes */}
             <div>
-              <FieldLabel>Códigos de Cor</FieldLabel>
+              <FieldLabel>{t("Códigos de Cor")}</FieldLabel>
               <div className="flex gap-2">
                 <Input
-                  placeholder="e.g. #C41E3A or Red 01"
+                  placeholder={t("ex: #C41E3A ou Red 01")}
                   value={colorInput}
                   onChange={(e) => setColorInput(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addColorCode(); } }}
@@ -450,7 +451,7 @@ const AddProduct = () => {
                       className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-sm bg-muted font-body text-[12px] text-foreground"
                     >
                       {code}
-                      <button type="button" onClick={() => removeColorCode(code)}>
+                      <button type="button" aria-label={t("Remover")} className="p-1.5 -mr-1.5" onClick={() => removeColorCode(code)}>
                         <X className="w-3 h-3 text-muted-foreground" />
                       </button>
                     </span>
@@ -462,10 +463,11 @@ const AddProduct = () => {
             {/* Price & Weight */}
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <FieldLabel>Preço *</FieldLabel>
+                <FieldLabel>{t("Preço ({currency}) *", { currency })}</FieldLabel>
                 <Input
                   id="price"
                   type="number"
+                  inputMode="decimal"
                   step="0.01"
                   min="0"
                   placeholder="0,00"
@@ -475,13 +477,14 @@ const AddProduct = () => {
                 />
               </div>
               <div>
-                <FieldLabel>Peso (g)</FieldLabel>
+                <FieldLabel>{t("Peso (g)")}</FieldLabel>
                 <Input
                   id="weight"
                   type="number"
-                  step="0.1"
+                  inputMode="decimal"
+                  step="0.01"
                   min="0"
-                  placeholder="Opcional"
+                  placeholder={t("Opcional")}
                   value={weightGrams}
                   onChange={(e) => setWeightGrams(e.target.value)}
                 />
@@ -490,7 +493,7 @@ const AddProduct = () => {
 
             {/* Purchase Date */}
             <div>
-              <FieldLabel>Data de Compra</FieldLabel>
+              <FieldLabel>{t("Data de Compra")}</FieldLabel>
               <Popover>
                 <PopoverTrigger asChild>
                   <button
@@ -501,12 +504,14 @@ const AddProduct = () => {
                     )}
                   >
                     <CalendarIcon className="mr-2 h-4 w-4 text-muted-foreground" strokeWidth={1.5} />
-                    {purchaseDate ? format(purchaseDate, "dd/MM/yyyy") : "Escolher data"}
+                    {purchaseDate ? formatDay(purchaseDate, { day: "2-digit", month: "2-digit", year: "numeric" }) : t("Escolher data")}
                   </button>
                 </PopoverTrigger>
                 <PopoverContent className="w-auto p-0" align="start">
                   <Calendar
                     mode="single"
+                    locale={language === "pt" ? ptBR : enUS}
+                    defaultMonth={purchaseDate}
                     selected={purchaseDate}
                     onSelect={(d) => d && setPurchaseDate(d)}
                     disabled={(date) => date > new Date()}
@@ -519,14 +524,14 @@ const AddProduct = () => {
 
             {/* PAO */}
             <div>
-              <FieldLabel>Validade após abertura (PAO)</FieldLabel>
+              <FieldLabel>{t("Validade após abertura (PAO)")}</FieldLabel>
               <Select value={paoMonths} onValueChange={setPaoMonths}>
                 <SelectTrigger className="h-[52px] font-body text-[15px] rounded-md border-border bg-card focus:ring-0 focus:border-primary">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {PAO_OPTIONS.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value} className="font-body">{opt.label}</SelectItem>
+                  {(PAO_OPTIONS.includes(paoMonths) ? PAO_OPTIONS : [paoMonths, ...PAO_OPTIONS]).map((m) => (
+                    <SelectItem key={m} value={m} className="font-body">{t("{n} meses", { n: m })}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -534,14 +539,14 @@ const AddProduct = () => {
 
             {/* Usage Frequency */}
             <div>
-              <FieldLabel>Frequência de Uso</FieldLabel>
+              <FieldLabel>{t("Frequência de Uso")}</FieldLabel>
               <Select value={usageFrequency} onValueChange={setUsageFrequency}>
                 <SelectTrigger className="h-[52px] font-body text-[15px] rounded-md border-border bg-card focus:ring-0 focus:border-primary">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   {FREQUENCY_OPTIONS.map((freq) => (
-                    <SelectItem key={freq} value={freq} className="font-body">{freq}</SelectItem>
+                    <SelectItem key={freq} value={freq} className="font-body">{t(freq)}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -549,10 +554,10 @@ const AddProduct = () => {
 
             {/* Notes */}
             <div>
-              <FieldLabel>Notas</FieldLabel>
+              <FieldLabel>{t("Notas")}</FieldLabel>
               <Textarea
                 id="notes"
-                placeholder="Observações sobre este produto..."
+                placeholder={t("Observações sobre este produto...")}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 rows={3}
@@ -562,7 +567,7 @@ const AddProduct = () => {
             </div>
 
             <Button type="submit" className="w-full mt-2" disabled={!isValid || saving}>
-              {saving ? "Salvando..." : isEdit ? "Salvar Alterações" : "Salvar Produto"}
+              {saving ? t("Salvando...") : isEdit ? t("Salvar Alterações") : t("Salvar Produto")}
             </Button>
           </div>
         </form>

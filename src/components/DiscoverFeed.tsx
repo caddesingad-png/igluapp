@@ -4,10 +4,17 @@ import { Heart, UserPlus, UserCheck, Layers } from "lucide-react";
 import ShimmerImage from "@/components/ShimmerImage";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
+import { Button } from "@/components/ui/button";
+import { fetchSetProducts } from "@/lib/api";
+import { t } from "@/lib/i18n";
 
 const PAGE_SIZE = 10;
 
-const OCCASIONS = ["Dia", "Noite", "Trabalho", "Glam", "Natural", "Date"];
+/** A ocasião é texto livre, então o filtro procura o termo nos dois idiomas. */
+const OCCASIONS: Record<string, string[]> = {
+  Dia: ["dia", "day"], Noite: ["noite", "night"], Trabalho: ["trabalho", "work"],
+  Glam: ["glam"], Natural: ["natural"], Date: ["date", "encontro"],
+};
 
 interface DiscoverSet {
   id: string;
@@ -21,6 +28,12 @@ interface DiscoverSet {
   creator_name: string | null;
   creator_avatar: string | null;
 }
+
+const toggled = (set: Set<string>, id: string) => {
+  const next = new Set(set);
+  if (!next.delete(id)) next.add(id);
+  return next;
+};
 
 const DiscoverFeed = () => {
   const navigate = useNavigate();
@@ -38,10 +51,15 @@ const DiscoverFeed = () => {
 
   const sentinelRef = useRef<HTMLDivElement>(null);
   const loadingRef = useRef(false);
+  const requestRef = useRef(0);
+  const [failed, setFailed] = useState(false);
 
   const fetchPage = useCallback(
     async (pageNum: number, currentFilter: string | null, reset: boolean) => {
-      if (loadingRef.current) return;
+      if (loadingRef.current && !reset) return;
+      // Trocar o filtro durante uma busca descarta a resposta antiga (antes a troca era ignorada).
+      const request = ++requestRef.current;
+      const stale = () => request !== requestRef.current;
       loadingRef.current = true;
       setLoading(true);
 
@@ -49,26 +67,29 @@ const DiscoverFeed = () => {
       const to = from + PAGE_SIZE - 1;
 
       let query = (supabase.from("sets" as any) as any)
-        .select("id, name, occasion, photo_url, likes_count, user_id, set_products(products(photo_url))")
+        .select("id, name, occasion, photo_url, likes_count, user_id")
         .eq("is_public", true)
         .range(from, to)
-        .order("likes_count", { ascending: false });
+        .order("likes_count", { ascending: false })
+        .order("id"); // desempate: sem ele, SETs repetiam ou sumiam entre as páginas
 
       if (currentFilter) {
-        query = query.ilike("occasion", `%${currentFilter}%`);
+        query = query.or(OCCASIONS[currentFilter].map((w) => `occasion.ilike.%${w}%`).join(","));
       }
 
       const { data, error } = await query;
 
+      if (stale()) return;
       if (error || !data) {
+        setFailed(true);
+        setInitialLoad(false); // antes o carregamento girava para sempre
+        setHasMore(false);
         setLoading(false);
         loadingRef.current = false;
         return;
       }
 
       const mapped: DiscoverSet[] = (data as any[]).map((s) => {
-        const allProducts = s.set_products || [];
-        const total = allProducts.length;
         return {
           id: s.id,
           name: s.name,
@@ -76,8 +97,8 @@ const DiscoverFeed = () => {
           photo_url: s.photo_url,
           likes_count: s.likes_count ?? 0,
           user_id: s.user_id,
-          total_products: total,
-          product_photos: allProducts.slice(0, 5).map((sp: any) => sp?.products?.photo_url ?? null),
+          total_products: 0,
+          product_photos: [],
           creator_name: null,
           creator_avatar: null,
         };
@@ -89,7 +110,8 @@ const DiscoverFeed = () => {
       const userIds = [...new Set(mapped.map((s) => s.user_id))];
       const setIds = mapped.map((s) => s.id);
 
-      const [profilesRes, likesRes, followsRes] = await Promise.all([
+      const [productsRes, profilesRes, likesRes, followsRes] = await Promise.all([
+        fetchSetProducts(setIds),
         // Usa profiles_public (view sem monthly_budget) para dados de outros usuários
         (supabase.from("profiles_public" as any) as any).select("user_id, display_name, avatar_url").in("user_id", userIds),
         user ? (supabase.from("set_likes" as any) as any).select("set_id").eq("user_id", user.id).in("set_id", setIds) : Promise.resolve({ data: [] }),
@@ -101,8 +123,14 @@ const DiscoverFeed = () => {
         profileMap[p.user_id] = { name: p.display_name, avatar: p.avatar_url };
       }
 
+      if (stale()) return;
+      const photos: Record<string, (string | null)[]> = {};
+      for (const p of productsRes) (photos[p.set_id] ??= []).push(p.photo_url);
+
       const finalMapped = mapped.map((s) => ({
         ...s,
+        total_products: photos[s.id]?.length ?? 0,
+        product_photos: photos[s.id]?.slice(0, 5) ?? [],
         creator_name: profileMap[s.user_id]?.name ?? null,
         creator_avatar: profileMap[s.user_id]?.avatar ?? null,
       }));
@@ -115,7 +143,7 @@ const DiscoverFeed = () => {
         setLikedSetIds(newLikedIds);
         setFollowedUserIds(newFollowedIds);
       } else {
-        setSets((prev) => [...prev, ...finalMapped]);
+        setSets((prev) => [...prev, ...finalMapped.filter((n) => !prev.some((p) => p.id === n.id))]);
         setLikedSetIds((prev) => new Set<string>([...prev, ...newLikedIds]));
         setFollowedUserIds((prev) => new Set<string>([...prev, ...newFollowedIds]));
       }
@@ -131,6 +159,7 @@ const DiscoverFeed = () => {
     setPage(0);
     setHasMore(true);
     setInitialLoad(true);
+    setFailed(false);
     fetchPage(0, filter, true);
   }, [filter, fetchPage]);
 
@@ -148,28 +177,27 @@ const DiscoverFeed = () => {
     );
     obs.observe(sentinelRef.current);
     return () => obs.disconnect();
-  }, [page, hasMore, filter, fetchPage]);
+  }, [page, hasMore, filter, fetchPage, sets.length]);
 
   const toggleLike = async (set: DiscoverSet, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!user) return;
     const liked = likedSetIds.has(set.id);
 
-    setLikedSetIds((prev) => {
-      const next = new Set(prev);
-      liked ? next.delete(set.id) : next.add(set.id);
-      return next;
-    });
+    setLikedSetIds((prev) => toggled(prev, set.id));
     setSets((prev) =>
       prev.map((s) =>
         s.id === set.id ? { ...s, likes_count: s.likes_count + (liked ? -1 : 1) } : s
       )
     );
 
-    if (liked) {
-      await (supabase.from("set_likes" as any) as any).delete().eq("user_id", user.id).eq("set_id", set.id);
-    } else {
-      await (supabase.from("set_likes" as any) as any).insert({ user_id: user.id, set_id: set.id });
+    const table = supabase.from("set_likes" as any) as any;
+    const { error } = liked
+      ? await table.delete().eq("user_id", user.id).eq("set_id", set.id)
+      : await table.insert({ user_id: user.id, set_id: set.id });
+    if (error && error.code !== "23505") {
+      setLikedSetIds((prev) => toggled(prev, set.id));
+      setSets((prev) => prev.map((s) => (s.id === set.id ? { ...s, likes_count: s.likes_count + (liked ? 1 : -1) } : s)));
     }
   };
 
@@ -178,17 +206,13 @@ const DiscoverFeed = () => {
     if (!user || userId === user.id) return;
     const followed = followedUserIds.has(userId);
 
-    setFollowedUserIds((prev) => {
-      const next = new Set(prev);
-      followed ? next.delete(userId) : next.add(userId);
-      return next;
-    });
+    setFollowedUserIds((prev) => toggled(prev, userId));
 
-    if (followed) {
-      await (supabase.from("user_follows" as any) as any).delete().eq("follower_id", user.id).eq("following_id", userId);
-    } else {
-      await (supabase.from("user_follows" as any) as any).insert({ follower_id: user.id, following_id: userId });
-    }
+    const table = supabase.from("user_follows" as any) as any;
+    const { error } = followed
+      ? await table.delete().eq("follower_id", user.id).eq("following_id", userId)
+      : await table.insert({ follower_id: user.id, following_id: userId });
+    if (error && error.code !== "23505") setFollowedUserIds((prev) => toggled(prev, userId));
   };
 
   return (
@@ -197,25 +221,25 @@ const DiscoverFeed = () => {
       <div className="flex gap-2 overflow-x-auto pb-3 no-scrollbar">
         <button
           onClick={() => setFilter(null)}
-          className="shrink-0 h-8 px-3.5 rounded-sm font-body text-[12px] uppercase tracking-[0.08em] transition-colors"
+          className="shrink-0 h-11 px-4 rounded-sm font-body text-[12px] uppercase tracking-[0.08em] transition-colors"
           style={{
             backgroundColor: !filter ? "hsl(var(--foreground))" : "hsl(var(--muted))",
             color: !filter ? "hsl(var(--btn-primary-fg))" : "hsl(var(--muted-foreground))",
           }}
         >
-          Todos
+          {t("Todos")}
         </button>
-        {OCCASIONS.map((occ) => (
+        {Object.keys(OCCASIONS).map((occ) => (
           <button
             key={occ}
             onClick={() => setFilter(occ === filter ? null : occ)}
-            className="shrink-0 h-8 px-3.5 rounded-sm font-body text-[12px] uppercase tracking-[0.08em] transition-colors"
+            className="shrink-0 h-11 px-4 rounded-sm font-body text-[12px] uppercase tracking-[0.08em] transition-colors"
             style={{
               backgroundColor: filter === occ ? "hsl(var(--foreground))" : "hsl(var(--muted))",
               color: filter === occ ? "hsl(var(--btn-primary-fg))" : "hsl(var(--muted-foreground))",
             }}
           >
-            {occ}
+            {t(occ)}
           </button>
         ))}
       </div>
@@ -225,10 +249,15 @@ const DiscoverFeed = () => {
         <div className="flex justify-center pt-16">
           <div className="w-6 h-6 border-[1.5px] border-foreground border-t-transparent rounded-full animate-spin" />
         </div>
+      ) : failed && sets.length === 0 ? (
+        <div className="flex flex-col items-center pt-20 text-center">
+          <p className="font-body text-[14px] text-muted-foreground mb-4">{t("Não foi possível carregar os SETs.")}</p>
+          <Button onClick={() => { setFailed(false); setInitialLoad(true); fetchPage(0, filter, true); }}>{t("Tentar novamente")}</Button>
+        </div>
       ) : sets.length === 0 ? (
         <div className="flex flex-col items-center justify-center pt-20 text-center">
           <Layers className="w-9 h-9 text-muted-foreground/30 mb-3" strokeWidth={1.5} />
-          <p className="font-body font-light text-[13px] text-muted-foreground">Nenhum set público encontrado</p>
+          <p className="font-body font-light text-[13px] text-muted-foreground">{t("Nenhum set público encontrado")}</p>
         </div>
       ) : (
         <div className="columns-2 gap-3">
@@ -265,7 +294,7 @@ const DiscoverFeed = () => {
                     {set.occasion && (
                       <div className="absolute top-1.5 left-1.5">
                         <span
-                          className="font-body text-[8px] uppercase tracking-[0.1em] px-1.5 py-0.5 rounded-sm"
+                          className="font-body text-[10px] uppercase tracking-[0.06em] px-1.5 py-0.5 rounded-sm"
                           style={{ backgroundColor: "rgba(253,250,247,0.92)", color: "hsl(var(--foreground))" }}
                         >
                           {set.occasion}
@@ -276,7 +305,9 @@ const DiscoverFeed = () => {
                     {/* Like — top right */}
                     <button
                       onClick={(e) => toggleLike(set, e)}
-                      className="absolute top-1.5 right-1.5 flex items-center gap-0.5 px-1.5 py-0.5 rounded-sm"
+                      aria-label={t("Curtir")}
+                      aria-pressed={liked}
+                      className="absolute top-1 right-1 flex items-center gap-1 min-h-[36px] px-2.5 rounded-sm"
                       style={{ backgroundColor: "rgba(253,250,247,0.88)" }}
                     >
                       <Heart
@@ -287,15 +318,15 @@ const DiscoverFeed = () => {
                         }}
                         strokeWidth={1.5}
                       />
-                      <span className="font-body text-[9px] text-muted-foreground">{set.likes_count}</span>
+                      <span className="font-body text-[11px] text-muted-foreground">{set.likes_count}</span>
                     </button>
                   </div>
 
                   {/* Style capsule — 4 products + "+X more" slot */}
                   {set.total_products > 0 && (
                     <div className="mt-2">
-                      <p className="font-body text-[8px] uppercase tracking-[0.08em] text-muted-foreground mb-1">
-                        Produtos usados
+                      <p className="font-body text-[10px] uppercase tracking-[0.06em] text-muted-foreground mb-1">
+                        {t("Produtos usados")}
                       </p>
                       <div className="flex gap-1">
                         {/* Show up to 4 product photos — fixed small size */}
@@ -357,22 +388,22 @@ const DiscoverFeed = () => {
                         </span>
                       </div>
                     )}
-                    <span className="font-body text-[10px] text-foreground/70 truncate font-medium">
-                      {set.creator_name || "Usuária"}
+                    <span className="font-body text-[11px] text-foreground/70 truncate font-medium">
+                      {set.creator_name || t("Usuária")}
                     </span>
                   </button>
 
                   {!isOwn && (
                     <button
                       onClick={(e) => toggleFollow(set.user_id, e)}
-                      className="shrink-0 flex items-center gap-0.5 h-5 px-1.5 rounded-sm font-body text-[8px] font-medium transition-colors"
+                      className="shrink-0 flex items-center gap-1 min-h-[36px] px-2 rounded-sm font-body text-[11px] font-medium transition-colors"
                       style={{
                         backgroundColor: followed ? "hsl(var(--muted))" : "hsl(var(--foreground))",
                         color: followed ? "hsl(var(--muted-foreground))" : "hsl(var(--btn-primary-fg))",
                       }}
                     >
                       {followed ? <UserCheck className="w-2.5 h-2.5" /> : <UserPlus className="w-2.5 h-2.5" />}
-                      {followed ? "Seguindo" : "Seguir"}
+                      {followed ? t("Seguindo") : t("Seguir")}
                     </button>
                   )}
                 </div>

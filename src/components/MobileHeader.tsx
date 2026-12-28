@@ -21,7 +21,7 @@ const MobileHeader = ({ left, title, right, belowRow, className }: MobileHeaderP
   return (
     <header
       className={cn("sticky top-0 z-40 glass-header", className)}
-      style={{ paddingTop: "env(safe-area-inset-top)" }}
+      style={{ paddingTop: "var(--sat)" }}
     >
       <div className="max-w-lg mx-auto px-3 sm:px-4">
         <div className="h-14 flex items-center justify-between gap-2">

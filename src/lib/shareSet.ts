@@ -1,37 +1,28 @@
+import { Share } from "@capacitor/share";
+import { appOrigin, isNative } from "@/lib/native";
+import { t } from "@/lib/i18n";
+
 interface ShareOptions {
   id: string;
   name: string;
   toast: (opts: { title: string; description?: string }) => void;
 }
 
-export const getSetUrl = (id: string) => {
-  const base = window.location.origin;
-  return `${base}/sets/${id}/public`;
-};
+export const getSetUrl = (id: string) => `${appOrigin()}/sets/${id}/public`;
 
 export const shareSet = async ({ id, name, toast }: ShareOptions) => {
   const url = getSetUrl(id);
-
-  // Try native share sheet first (works on mobile)
-  if (navigator.share) {
-    try {
-      await navigator.share({
-        title: name,
-        text: `Check out my beauty set "${name}" on Glambook`,
-        url,
-      });
-      return;
-    } catch (e) {
-      // User cancelled or not supported – fall through to clipboard
-      if ((e as Error).name === "AbortError") return;
-    }
+  const data = { title: name, text: t('Veja meu SET "{name}" no IGLU', { name }), url };
+  try {
+    if (isNative) { await Share.share(data); return; }
+    if (navigator.share) { await navigator.share(data); return; }
+  } catch (e) {
+    if (isNative || (e as Error).name === "AbortError") return; // cancelou
   }
-
-  // Fallback: copy to clipboard
   try {
     await navigator.clipboard.writeText(url);
-    toast({ title: "Link copied!", description: url });
+    toast({ title: t("Link copiado!"), description: url });
   } catch {
-    toast({ title: "Share link", description: url });
+    toast({ title: t("Compartilhe este link"), description: url });
   }
 };

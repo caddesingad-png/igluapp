@@ -17,6 +17,9 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { shareSet } from "@/lib/shareSet";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import { errorMessage, removePhoto } from "@/lib/api";
+import { t, tn } from "@/lib/i18n";
 import DiscoverFeed from "@/components/DiscoverFeed";
 
 interface SetItem {
@@ -39,6 +42,9 @@ const Sets = () => {
   const [sets, setSets] = useState<SetItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<Tab>("my");
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [sharing, setSharing] = useState<SetItem | null>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -78,11 +84,12 @@ const Sets = () => {
         }));
         setSets(result);
         setCache(cacheKey, result);
-      }
+        setFailed(false);
+      } else setFailed(!cached);
       setLoading(false);
     };
     load();
-  }, [user]);
+  }, [user, attempt]);
 
   const handleDelete = async (id: string) => {
     // Optimistic: remove immediately
@@ -91,15 +98,20 @@ const Sets = () => {
     const { error } = await (supabase.from("sets" as any) as any).delete().eq("id", id);
     if (error) {
       setSets(prev); // rollback
-      toast({ title: "Erro ao deletar set", variant: "destructive" });
+      toast({ title: t("Erro ao deletar set"), variant: "destructive" });
+      return;
     }
+    if (user) setCache(`sets:${user.id}`, prev.filter((x) => x.id !== id));
+    void removePhoto(prev.find((x) => x.id === id)?.photo_url);
   };
 
-  const handleShare = async (set: SetItem) => {
+  // Compartilhar um SET privado o torna público, então primeiro perguntamos.
+  const handleShare = async (set: SetItem, confirmed = false) => {
     if (!set.is_public) {
-      await (supabase.from("sets" as any) as any).update({ is_public: true }).eq("id", set.id);
+      if (!confirmed) { setSharing(set); return; }
+      const { error } = await (supabase.from("sets" as any) as any).update({ is_public: true }).eq("id", set.id);
+      if (error) { toast({ title: errorMessage(error), variant: "destructive" }); return; }
       setSets((prev) => prev.map((s) => s.id === set.id ? { ...s, is_public: true } : s));
-      set = { ...set, is_public: true };
     }
     await shareSet({ id: set.id, name: set.name, toast });
   };
@@ -109,7 +121,7 @@ const Sets = () => {
       {/* Header */}
       <header
         className="sticky top-0 z-40 glass-header"
-        style={{ paddingTop: "env(safe-area-inset-top)" }}
+        style={{ paddingTop: "var(--sat)" }}
       >
         <div className="max-w-lg mx-auto px-3 h-14 flex items-center justify-between">
           <div className="pl-3">
@@ -123,7 +135,7 @@ const Sets = () => {
           {tab === "my" && (
             <button
               onClick={() => navigate("/sets/new")}
-              aria-label="Criar set"
+              aria-label={t("Criar set")}
               className="h-11 w-11 flex items-center justify-center rounded-full text-foreground active:bg-muted/60 active:scale-95 transition"
             >
               <Plus className="w-5 h-5" strokeWidth={2} />
@@ -139,19 +151,25 @@ const Sets = () => {
               data-active={tab === "my"}
               className="flex-1"
             >
-              Meus SETs
+              {t("Meus SETs")}
             </button>
             <button
               onClick={() => setTab("discover")}
               data-active={tab === "discover"}
               className="flex-1"
             >
-              Descobrir
+              {t("Descobrir")}
             </button>
           </div>
         </div>
       </header>
 
+      <ConfirmDialog
+        open={!!sharing} onOpenChange={(o) => !o && setSharing(null)}
+        title={t("Tornar este SET público?")}
+        description={t("Para compartilhar, o SET precisa ser público. Ele também poderá aparecer em Descobrir. Preços e notas dos produtos continuam privados.")}
+        confirmLabel={t("Tornar público")} onConfirm={() => sharing && handleShare(sharing, true)}
+      />
       {tab === "discover" ? (
         <DiscoverFeed />
       ) : loading ? (
@@ -160,17 +178,22 @@ const Sets = () => {
             <SkeletonSetCard key={i} />
           ))}
         </div>
+      ) : failed ? (
+        <div className="flex flex-col items-center px-6 pt-24 text-center">
+          <p className="font-body text-[14px] text-muted-foreground mb-4">{t("Não foi possível carregar seus SETs.")}</p>
+          <Button onClick={() => { setLoading(true); setAttempt((n) => n + 1); }}>{t("Tentar novamente")}</Button>
+        </div>
       ) : sets.length === 0 ? (
         <div className="flex flex-col items-center justify-center px-6 pt-32 animate-fade-in text-center">
           <div className="w-16 h-16 rounded-xl bg-muted flex items-center justify-center mb-6">
             <Layers className="w-7 h-7 text-muted-foreground/50" />
           </div>
-          <h2 className="font-display text-[20px] font-normal text-foreground mb-3">Nenhum set ainda</h2>
+          <h2 className="font-display text-[20px] font-normal text-foreground mb-3">{t("Nenhum set ainda")}</h2>
           <p className="font-body font-light text-[14px] text-muted-foreground leading-relaxed max-w-[240px] mb-6">
-            Crie sets para organizar seus produtos em looks e rotinas
+            {t("Crie sets para organizar seus produtos em looks e rotinas")}
           </p>
           <Button className="gap-2" onClick={() => navigate("/sets/new")}>
-            <Plus className="w-4 h-4" /> Criar primeiro set
+            <Plus className="w-4 h-4" />{" "}{t("Criar primeiro set")}
           </Button>
         </div>
       ) : (
@@ -216,21 +239,21 @@ const Sets = () => {
                   <p className="font-body font-light text-[11px] text-muted-foreground truncate mt-0.5">{set.occasion}</p>
                 )}
                 <p className="font-body text-[11px] text-muted-foreground mt-0.5">
-                  {set.product_count} produto{set.product_count !== 1 ? "s" : ""}
+                  {tn(set.product_count ?? 0, "{n} produto", "{n} produtos")}
                 </p>
               </div>
 
               {/* Actions — 44px tap targets, ≥8px gap between adjacent buttons */}
               <div className="flex items-center justify-end gap-1 px-1 pb-1" onClick={(e) => e.stopPropagation()}>
                 <button
-                  aria-label="Compartilhar set"
+                  aria-label={t("Compartilhar set")}
                   className="h-11 w-11 flex items-center justify-center text-muted-foreground rounded-full active:bg-muted/60 active:scale-95 transition"
                   onClick={() => handleShare(set)}
                 >
                   <Share2 className="w-4 h-4" strokeWidth={1.6} />
                 </button>
                 <button
-                  aria-label="Editar set"
+                  aria-label={t("Editar set")}
                   className="h-11 w-11 flex items-center justify-center text-muted-foreground rounded-full active:bg-muted/60 active:scale-95 transition"
                   onClick={() => navigate(`/sets/${set.id}/edit`)}
                 >
@@ -239,7 +262,7 @@ const Sets = () => {
                 <AlertDialog>
                   <AlertDialogTrigger asChild>
                     <button
-                      aria-label="Deletar set"
+                      aria-label={t("Deletar set")}
                       className="h-11 w-11 flex items-center justify-center rounded-full active:bg-destructive/10 active:scale-95 transition"
                     >
                       <Trash2 className="w-4 h-4 text-destructive" strokeWidth={1.6} />
@@ -247,18 +270,18 @@ const Sets = () => {
                   </AlertDialogTrigger>
                   <AlertDialogContent className="rounded-[20px]">
                     <AlertDialogHeader>
-                      <AlertDialogTitle className="font-display text-[18px] font-normal">Deletar set?</AlertDialogTitle>
+                      <AlertDialogTitle className="font-display text-[18px] font-normal">{t("Deletar set?")}</AlertDialogTitle>
                       <AlertDialogDescription className="font-body font-light text-[14px]">
-                        Isso removerá permanentemente <strong>{set.name}</strong>.
+                        {t("Isso removerá \"{name}\" de forma permanente.", { name: set.name })}
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
-                      <AlertDialogCancel className="font-body">Cancelar</AlertDialogCancel>
+                      <AlertDialogCancel className="font-body">{t("Cancelar")}</AlertDialogCancel>
                       <AlertDialogAction
                         onClick={() => handleDelete(set.id)}
                         className="bg-destructive text-destructive-foreground hover:bg-destructive/90 font-body"
                       >
-                        Deletar
+                        {t("Deletar")}
                       </AlertDialogAction>
                     </AlertDialogFooter>
                   </AlertDialogContent>

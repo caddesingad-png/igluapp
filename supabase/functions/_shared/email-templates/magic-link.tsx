@@ -48,6 +48,9 @@ export const MagicLinkEmail = ({
           Se o botão não funcionar, copie e cole este link no navegador:
         </Text>
         <Text style={linkBreak}>{confirmationUrl}</Text>
+        <Text style={{ fontSize: '13px', color: '#6B5D58', lineHeight: '1.5', margin: '24px 0 0' }} lang="en">
+          <strong>English:</strong> Tap the button above to sign in to IGLU. This link expires in a few minutes.
+        </Text>
         <Hr style={divider} />
         <Text style={footer}>
           Se você não pediu este link, pode ignorar este e-mail com segurança.

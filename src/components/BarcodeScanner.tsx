@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { BrowserMultiFormatReader, IScannerControls } from "@zxing/browser";
-import { NotFoundException } from "@zxing/library";
+import { BarcodeFormat, DecodeHintType } from "@zxing/library";
 import { X, Loader2 } from "lucide-react";
+import { t } from "@/lib/i18n";
 
 interface BarcodeScannerProps {
   onDetected: (barcode: string) => void;
@@ -14,56 +15,53 @@ const BarcodeScanner = ({ onDetected, onClose }: BarcodeScannerProps) => {
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const detectedRef = useRef(false);
+  const onDetectedRef = useRef(onDetected);
+  onDetectedRef.current = onDetected;
 
   const handleDetected = useCallback(
     (barcode: string) => {
       if (detectedRef.current) return;
       detectedRef.current = true;
       controlsRef.current?.stop();
-      onDetected(barcode);
+      onDetectedRef.current(barcode);
     },
-    [onDetected]
+    []
   );
 
   useEffect(() => {
-    const reader = new BrowserMultiFormatReader();
+    // Só códigos de produto: um QR code qualquer não deve virar busca.
+    const reader = new BrowserMultiFormatReader(new Map([[DecodeHintType.POSSIBLE_FORMATS, [
+      BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A, BarcodeFormat.UPC_E,
+    ]]]));
+    let cancelled = false;
 
     const start = async () => {
       try {
-        const devices = await BrowserMultiFormatReader.listVideoInputDevices();
-        const backCam = devices.find(
-          (d) =>
-            d.label.toLowerCase().includes("back") ||
-            d.label.toLowerCase().includes("rear") ||
-            d.label.toLowerCase().includes("environment")
-        );
-        const deviceId = backCam?.deviceId || devices[0]?.deviceId;
-
         if (!videoRef.current) return;
 
-        const controls = await reader.decodeFromVideoDevice(
-          deviceId,
+        // facingMode funciona em qualquer idioma; procurar "back" no nome da câmera falhava em português.
+        const controls = await reader.decodeFromConstraints(
+          { video: { facingMode: { ideal: "environment" } } },
           videoRef.current,
-          (result, err) => {
-            if (result) {
-              handleDetected(result.getText());
-            }
-            if (err && !(err instanceof NotFoundException)) {
-              // Ignore per-frame no-barcode errors
-            }
-          }
+          (result) => { if (result) handleDetected(result.getText()); }
         );
 
+        // Fechou antes da câmera abrir: desliga agora, senão ela ficaria ligada em segundo plano.
+        if (cancelled) { controls.stop(); return; }
         controlsRef.current = controls;
         setReady(true);
       } catch (e: any) {
-        setError(e?.message || "Não foi possível acessar a câmera");
+        if (cancelled) return;
+        setError(e?.name === "NotAllowedError"
+          ? t("Permita o acesso à câmera nos ajustes do aparelho para escanear.")
+          : t("Não foi possível acessar a câmera"));
       }
     };
 
     start();
 
     return () => {
+      cancelled = true;
       controlsRef.current?.stop();
     };
   }, [handleDetected]);
@@ -74,17 +72,19 @@ const BarcodeScanner = ({ onDetected, onClose }: BarcodeScannerProps) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center safe-top safe-bottom safe-x">
+    <div className="fixed inset-0 z-[70] bg-black flex flex-col items-center justify-center safe-top safe-bottom safe-x">
       {/* Close */}
       <button
         onClick={handleClose}
-        className="absolute top-5 right-5 z-10 w-10 h-10 rounded-full bg-white/20 flex items-center justify-center"
+        data-overlay
+        aria-label={t("Fechar")} style={{ top: "calc(1.25rem + var(--sat))" }}
+        className="absolute right-5 z-10 w-11 h-11 rounded-full bg-white/20 flex items-center justify-center"
       >
         <X className="w-5 h-5 text-white" />
       </button>
 
-      <p className="absolute top-6 left-1/2 -translate-x-1/2 text-white text-sm font-medium z-10 whitespace-nowrap">
-        Aponte para o código de barras
+      <p style={{ top: "calc(2rem + var(--sat))" }} className="absolute left-1/2 -translate-x-1/2 text-white text-sm font-medium z-10 whitespace-nowrap">
+        {t("Aponte para o código de barras")}
       </p>
 
       {/* Video */}
@@ -113,7 +113,7 @@ const BarcodeScanner = ({ onDetected, onClose }: BarcodeScannerProps) => {
         {!ready && !error && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3">
             <Loader2 className="w-8 h-8 text-white animate-spin" />
-            <p className="text-white text-sm">Iniciando câmera…</p>
+            <p className="text-white text-sm">{t("Iniciando câmera…")}</p>
           </div>
         )}
       </div>
@@ -125,13 +125,13 @@ const BarcodeScanner = ({ onDetected, onClose }: BarcodeScannerProps) => {
             onClick={handleClose}
             className="px-6 py-2.5 rounded-full bg-primary text-primary-foreground text-sm font-medium"
           >
-            Fechar
+            {t("Fechar")}
           </button>
         </div>
       )}
 
       <p className="absolute bottom-10 text-white/60 text-xs">
-        Toque em X para preencher manualmente
+        {t("Toque em X para preencher manualmente")}
       </p>
     </div>
   );

@@ -1,108 +1,38 @@
-import { Link } from "react-router-dom";
-import { ArrowLeft } from "lucide-react";
-import igluLogo from "@/assets/iglu-logo.svg";
+import LegalPage, { type LegalSection } from "@/components/LegalPage";
+import { CONTACT_EMAIL } from "@/lib/contact";
+import { language, t } from "@/lib/i18n";
 
-const LegalShell = ({ title, updatedAt, children }: { title: string; updatedAt: string; children: React.ReactNode }) => (
-  <div className="min-h-dvh bg-background">
-    <header className="sticky top-0 z-10 glass-header safe-top">
-      <div className="max-w-2xl mx-auto px-5 h-14 flex items-center gap-3">
-        <Link to="/" className="p-2 -ml-2 rounded-md hover:bg-muted">
-          <ArrowLeft className="w-4 h-4" />
-        </Link>
-        <img
-          src={igluLogo}
-          alt="IGLU"
-          className="h-5"
-          style={{ filter: "brightness(0) saturate(100%) invert(10%) sepia(8%) saturate(800%) hue-rotate(340deg) brightness(90%) contrast(90%)" }}
-        />
-      </div>
-    </header>
-    <main className="max-w-2xl mx-auto px-5 py-10">
-      <h1 className="font-display text-[28px] text-foreground mb-1">{title}</h1>
-      <p className="font-body text-[12px] text-muted-foreground uppercase tracking-[0.12em] mb-8">
-        Atualizado em {updatedAt}
-      </p>
-      <div className="prose prose-sm max-w-none font-body text-[14px] text-foreground/90 leading-relaxed [&_h2]:font-display [&_h2]:text-[18px] [&_h2]:text-foreground [&_h2]:mt-8 [&_h2]:mb-3 [&_h2]:font-normal [&_p]:mb-4 [&_ul]:mb-4 [&_ul]:pl-5 [&_ul]:list-disc [&_li]:mb-1.5 [&_a]:text-foreground [&_a]:underline">
-        {children}
-      </div>
-    </main>
-  </div>
-);
+const mail = <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>;
 
-const Terms = () => (
-  <LegalShell title="Termos de Uso" updatedAt="17 de junho de 2026">
-    <p>
-      Bem-vinda ao IGLU. Estes Termos de Uso ("Termos") regulam o uso do aplicativo IGLU
-      ("Aplicativo"), uma ferramenta pessoal para organização de coleções de maquiagem.
-      Ao criar uma conta ou utilizar o Aplicativo, você concorda integralmente com estes Termos.
-    </p>
+const pt: LegalSection[] = [
+  { body: <p>Estes Termos regulam o uso do aplicativo IGLU, uma ferramenta pessoal para organizar coleções de maquiagem. Ao criar uma conta ou usar o aplicativo, você concorda com eles.</p> },
+  { title: "1. O serviço", body: <p>Você cadastra produtos, organiza SETs, registra compras e, se quiser, publica SETs. O serviço é gratuito. Se houver recursos pagos no futuro, avisaremos antes.</p> },
+  { title: "2. Conta", body: <ul><li>Você precisa ter pelo menos 13 anos, ou a idade mínima exigida no seu país para consentir com o uso dos seus dados.</li><li>Você é responsável por manter sua senha em segredo.</li><li>Você pode excluir sua conta quando quiser, em Perfil &gt; Configurações.</li></ul> },
+  { title: "3. Seu conteúdo", body: <p>Fotos, nomes, anotações e SETs continuam sendo seus. Ao publicar um SET, você nos dá uma licença não exclusiva, mundial e gratuita para exibi-lo no aplicativo e no link compartilhado, enquanto ele estiver público. Publique apenas fotos e textos que você tem o direito de usar.</p> },
+  { title: "4. Regras da comunidade", body: <><p>Temos tolerância zero com conteúdo ofensivo e com quem abusa de outras pessoas. É proibido:</p><ul><li>publicar conteúdo ilegal, de ódio, discriminatório, sexual, violento ou que viole direitos de terceiros;</li><li>assediar, ameaçar ou se passar por outra pessoa;</li><li>enviar spam, coletar dados ou tentar acessar contas alheias.</li></ul><p>Todo SET público e todo perfil têm as opções Denunciar e Bloquear. Analisamos denúncias em até 24 horas, removemos o conteúdo irregular e podemos encerrar a conta responsável.</p></> },
+  { title: "5. Inteligência artificial", body: <p>A identificação por foto e as reviews são geradas por inteligência artificial. Elas podem conter erros, não representam a opinião de consumidores reais e não são orientação médica ou dermatológica. Confira sempre o rótulo do produto.</p> },
+  { title: "6. Propriedade intelectual", body: <p>O nome, o logotipo, o design e o código do IGLU são protegidos por lei. Marcas de cosméticos citadas pertencem aos seus donos e não patrocinam o aplicativo.</p> },
+  { title: "7. Responsabilidade", body: <p>O IGLU é fornecido "como está". Dentro do que a lei permite, não respondemos por decisões de compra baseadas no aplicativo nem por indisponibilidades temporárias. Nada aqui limita direitos que a lei do seu país garante a consumidores.</p> },
+  { title: "8. Encerramento", body: <p>Podemos suspender ou encerrar contas que violem estes Termos. Você pode contestar a decisão pelo e-mail abaixo.</p> },
+  { title: "9. Alterações", body: <p>Mudanças relevantes serão avisadas por e-mail ou no aplicativo antes de valerem.</p> },
+  { title: "10. Lei aplicável", body: <p>Aplica-se a lei brasileira, com foro no domicílio da pessoa usuária. Se você mora em outro país, continuam valendo as proteções obrigatórias ao consumidor de lá.</p> },
+  { title: "11. Contato", body: <p>Dúvidas, denúncias ou contestações: {mail}.</p> },
+];
 
-    <h2>1. Sobre o serviço</h2>
-    <p>
-      O IGLU permite que você cadastre produtos da sua coleção, organize SETs, registre
-      compras e compartilhe SETs publicamente, se desejar. O serviço é fornecido
-      gratuitamente, podendo ter funcionalidades pagas no futuro mediante aviso prévio.
-    </p>
+const en: LegalSection[] = [
+  { body: <p>These Terms govern the use of IGLU, a personal tool for organizing makeup collections. By creating an account or using the app, you agree to them.</p> },
+  { title: "1. The service", body: <p>You add products, organize SETs, log purchases and, if you wish, publish SETs. The service is free. If we add paid features in the future, we will tell you beforehand.</p> },
+  { title: "2. Your account", body: <ul><li>You must be at least 13, or the minimum age required in your country to consent to the use of your data.</li><li>You are responsible for keeping your password secret.</li><li>You can delete your account at any time in Profile &gt; Settings.</li></ul> },
+  { title: "3. Your content", body: <p>Photos, names, notes and SETs remain yours. When you publish a SET, you give us a non-exclusive, worldwide, royalty-free license to display it in the app and at its shared link for as long as it is public. Only publish photos and text you have the right to use.</p> },
+  { title: "4. Community rules", body: <><p>We have zero tolerance for objectionable content and abusive users. You may not:</p><ul><li>publish content that is illegal, hateful, discriminatory, sexual, violent or that infringes the rights of others;</li><li>harass, threaten or impersonate anyone;</li><li>send spam, harvest data or try to access other people's accounts.</li></ul><p>Every public SET and profile has Report and Block options. We review reports within 24 hours, remove content that breaks the rules and may close the account responsible.</p></> },
+  { title: "5. Artificial intelligence", body: <p>Photo identification and reviews are generated by artificial intelligence. They may contain errors, do not represent the opinions of real consumers and are not medical or dermatological advice. Always check the product label.</p> },
+  { title: "6. Intellectual property", body: <p>The IGLU name, logo, design and code are protected by law. Cosmetics brands mentioned belong to their owners and do not sponsor the app.</p> },
+  { title: "7. Liability", body: <p>IGLU is provided "as is". To the extent permitted by law, we are not liable for purchase decisions based on the app or for temporary outages. Nothing here limits the consumer rights guaranteed by the law of your country.</p> },
+  { title: "8. Termination", body: <p>We may suspend or close accounts that break these Terms. You can appeal by writing to the email below.</p> },
+  { title: "9. Changes", body: <p>We will announce relevant changes by email or in the app before they take effect.</p> },
+  { title: "10. Governing law", body: <p>Brazilian law applies, with jurisdiction at the user's place of residence. If you live in another country, its mandatory consumer protections still apply to you.</p> },
+  { title: "11. Contact", body: <p>Questions, reports or appeals: {mail}.</p> },
+];
 
-    <h2>2. Conta</h2>
-    <ul>
-      <li>Você deve ter pelo menos 13 anos para criar uma conta.</li>
-      <li>É responsável por manter a confidencialidade da sua senha.</li>
-      <li>Pode excluir sua conta a qualquer momento pelo menu de Configurações.</li>
-    </ul>
-
-    <h2>3. Conteúdo da pessoa usuária</h2>
-    <p>
-      Todo conteúdo que você adiciona (fotos de produtos, nomes, anotações, SETs) permanece
-      de sua propriedade. Ao publicar um SET, você nos concede uma licença não exclusiva,
-      mundial e gratuita para exibi-lo dentro do Aplicativo para outras pessoas usuárias.
-    </p>
-
-    <h2>4. Conduta</h2>
-    <p>Você concorda em não:</p>
-    <ul>
-      <li>Publicar conteúdo ilegal, ofensivo, discriminatório ou que viole direitos de terceiros.</li>
-      <li>Usar o Aplicativo para fins comerciais não autorizados (revenda de dados, spam, etc.).</li>
-      <li>Tentar acessar contas de outras pessoas ou comprometer a segurança do serviço.</li>
-    </ul>
-
-    <h2>5. Propriedade intelectual</h2>
-    <p>
-      O nome IGLU, o logotipo, o design e o código do Aplicativo são protegidos por direitos
-      autorais e marca registrada. Você não pode copiá-los ou utilizá-los sem autorização escrita.
-    </p>
-
-    <h2>6. Limitação de responsabilidade</h2>
-    <p>
-      O IGLU é fornecido "como está". Não nos responsabilizamos por perda de dados, decisões
-      de compra tomadas com base nas informações do Aplicativo, ou indisponibilidades temporárias
-      do serviço, salvo nas hipóteses previstas em lei.
-    </p>
-
-    <h2>7. Alterações dos Termos</h2>
-    <p>
-      Podemos atualizar estes Termos. Mudanças relevantes serão comunicadas por e-mail ou
-      dentro do Aplicativo. O uso continuado após a atualização configura aceite.
-    </p>
-
-    <h2>8. Encerramento</h2>
-    <p>
-      Podemos suspender ou encerrar sua conta caso identifiquemos violação destes Termos.
-      Você também pode excluir sua conta a qualquer momento — todos os seus dados serão
-      removidos definitivamente.
-    </p>
-
-    <h2>9. Lei aplicável</h2>
-    <p>
-      Estes Termos são regidos pelas leis da República Federativa do Brasil. Fica eleito o
-      foro do domicílio da pessoa usuária para dirimir qualquer controvérsia.
-    </p>
-
-    <h2>10. Contato</h2>
-    <p>
-      Dúvidas? Escreva para <a href="mailto:contato@igluapp.com">contato@igluapp.com</a>.
-    </p>
-  </LegalShell>
-);
-
+const Terms = () => <LegalPage title={t("Termos de Uso")} updatedAt="2026-12-28" sections={language === "pt" ? pt : en} />;
 export default Terms;

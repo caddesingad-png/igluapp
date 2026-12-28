@@ -6,25 +6,29 @@ import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { AlertCircle, Loader2 } from "lucide-react";
 import PasswordStrength from "@/components/PasswordStrength";
+import { useAuth } from "@/hooks/useAuth";
+import { MIN_PASSWORD } from "@/lib/passwordStrength";
 import igluLogo from "@/assets/iglu-logo.svg";
+import { t } from "@/lib/i18n";
 
 const translateError = (msg: string): string => {
   const m = (msg || "").toLowerCase();
   if (m.includes("pwned") || m.includes("compromised") || m.includes("leaked"))
-    return "Esta senha já apareceu em vazamentos públicos. Escolha outra mais segura.";
+    return t("Esta senha já apareceu em vazamentos públicos. Escolha outra mais segura.");
   if (m.includes("password should be at least"))
-    return "A senha deve ter pelo menos 6 caracteres.";
-  if (m.includes("same password"))
-    return "A nova senha deve ser diferente da anterior.";
+    return t("A senha deve ter pelo menos 8 caracteres.");
+  if (m.includes("same password") || m.includes("different from the old"))
+    return t("A nova senha deve ser diferente da anterior.");
   if (m.includes("session") || m.includes("expired") || m.includes("invalid"))
-    return "Link expirado ou inválido. Solicite um novo.";
-  return msg || "Não foi possível salvar. Tente novamente.";
+    return t("Link expirado ou inválido. Solicite um novo.");
+  return t("Não foi possível salvar. Tente novamente.");
 };
 
 type ReadyState = "checking" | "ready" | "invalid";
 
 const ResetPassword = () => {
   const navigate = useNavigate();
+  const { finishRecovery } = useAuth();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [loading, setLoading] = useState(false);
@@ -66,18 +70,20 @@ const ResetPassword = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (password !== confirm) {
-      toast.error("As senhas não coincidem.");
+      toast.error(t("As senhas não coincidem."));
       return;
     }
-    if (password.length < 6) {
-      toast.error("A senha deve ter pelo menos 6 caracteres.");
+    if (password.length < MIN_PASSWORD) {
+      toast.error(t("A senha deve ter pelo menos 8 caracteres."));
       return;
     }
     setLoading(true);
     try {
       const { error } = await supabase.auth.updateUser({ password });
       if (error) throw error;
-      toast.success("Senha atualizada! Você já está logada. ✨");
+      toast.success(t("Senha atualizada! Você já está logada. ✨"));
+      // Sem isto a pessoa ficava presa nesta tela depois de salvar a senha.
+      finishRecovery();
       navigate("/library", { replace: true });
     } catch (err: any) {
       toast.error(translateError(err.message));
@@ -87,7 +93,7 @@ const ResetPassword = () => {
   };
 
   return (
-    <div className="min-h-dvh flex flex-col items-center justify-center px-6 bg-background safe-top safe-bottom safe-x">
+    <div className="min-h-dvh flex flex-col items-center justify-center bg-background screen-pad">
       <div className="w-full max-w-sm animate-fade-in">
         <div className="text-center mb-10">
           <img
@@ -105,16 +111,16 @@ const ResetPassword = () => {
               <div className="w-14 h-14 rounded-full bg-muted mx-auto mb-4 flex items-center justify-center">
                 <AlertCircle className="w-6 h-6 text-foreground/70" />
               </div>
-              <h1 className="font-display text-[22px] text-foreground mb-2">Link inválido</h1>
+              <h1 className="font-display text-[22px] text-foreground mb-2">{t("Link inválido")}</h1>
               <p className="font-body font-light text-[14px] text-muted-foreground">
-                Este link de redefinição expirou ou já foi usado.
+                {t("Este link de redefinição expirou ou já foi usado.")}
               </p>
             </>
           ) : (
             <>
-              <h1 className="font-display text-[22px] text-foreground mb-2">Criar nova senha</h1>
+              <h1 className="font-display text-[22px] text-foreground mb-2">{t("Criar nova senha")}</h1>
               <p className="font-body font-light text-[14px] text-muted-foreground">
-                Escolha uma senha forte que você não use em outros sites.
+                {t("Escolha uma senha forte que você não use em outros sites.")}
               </p>
             </>
           )}
@@ -123,10 +129,10 @@ const ResetPassword = () => {
         {state === "invalid" ? (
           <div className="flex flex-col gap-2.5">
             <Link to="/forgot-password">
-              <Button className="w-full">Solicitar novo link</Button>
+              <Button className="w-full">{t("Solicitar novo link")}</Button>
             </Link>
             <Link to="/auth">
-              <Button variant="ghost" className="w-full">Voltar para o login</Button>
+              <Button variant="ghost" className="w-full">{t("Voltar para o login")}</Button>
             </Link>
           </div>
         ) : state === "checking" ? (
@@ -136,7 +142,7 @@ const ResetPassword = () => {
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-1.5">
-              <label className="label-overline block">Nova senha</label>
+              <label className="label-overline block">{t("Nova senha")}</label>
               <Input
                 type="password"
                 autoComplete="new-password"
@@ -144,13 +150,13 @@ const ResetPassword = () => {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
-                minLength={6}
+                minLength={MIN_PASSWORD}
                 maxLength={72}
               />
               <PasswordStrength password={password} />
             </div>
             <div className="space-y-1.5">
-              <label className="label-overline block">Confirmar senha</label>
+              <label className="label-overline block">{t("Confirmar senha")}</label>
               <Input
                 type="password"
                 autoComplete="new-password"
@@ -158,7 +164,7 @@ const ResetPassword = () => {
                 value={confirm}
                 onChange={(e) => setConfirm(e.target.value)}
                 required
-                minLength={6}
+                minLength={MIN_PASSWORD}
                 maxLength={72}
               />
             </div>
@@ -166,10 +172,10 @@ const ResetPassword = () => {
               {loading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin mr-2" />
-                  Salvando...
+                  {t("Salvando...")}
                 </>
               ) : (
-                "Salvar nova senha"
+                t("Salvar nova senha")
               )}
             </Button>
           </form>

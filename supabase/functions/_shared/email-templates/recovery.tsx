@@ -48,6 +48,9 @@ export const RecoveryEmail = ({
           Se o botão não funcionar, copie e cole este link no navegador:
         </Text>
         <Text style={linkBreak}>{confirmationUrl}</Text>
+        <Text style={{ fontSize: '13px', color: '#6B5D58', lineHeight: '1.5', margin: '24px 0 0' }} lang="en">
+          <strong>English:</strong> We received a request to reset your password. Tap the button above to create a new one. If this wasn’t you, ignore this email.
+        </Text>
         <Hr style={divider} />
         <Text style={footer}>
           Se você não solicitou a redefinição, pode ignorar este e-mail com

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { Globe, Share2 } from "lucide-react";
 import igluLogo from "@/assets/iglu-logo.svg";
 import ShimmerImage from "@/components/ShimmerImage";
@@ -7,12 +7,17 @@ import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { shareSet } from "@/lib/shareSet";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
+import ModerationMenu from "@/components/ModerationMenu";
+import { fetchSetProducts } from "@/lib/api";
+import { tn , t } from "@/lib/i18n";
 
 interface SetData {
   id: string;
   name: string;
   occasion: string | null;
   photo_url: string | null;
+  user_id: string;
 }
 
 interface SetProduct {
@@ -62,6 +67,7 @@ const setOgMeta = (title: string, description: string, image?: string | null) =>
 const PublicSetView = () => {
   const { id } = useParams<{ id: string }>();
   const { toast } = useToast();
+  const { user } = useAuth();
 
   const [set, setSet] = useState<SetData | null>(null);
   const [products, setProducts] = useState<SetProduct[]>([]);
@@ -73,13 +79,11 @@ const PublicSetView = () => {
     const load = async () => {
       const [setRes, prodRes] = await Promise.all([
         (supabase.from("sets" as any) as any)
-          .select("id, name, occasion, photo_url")
+          .select("id, name, occasion, photo_url, user_id")
           .eq("id", id)
           .eq("is_public", true)
-          .single(),
-        (supabase.from("set_products" as any) as any)
-          .select("product_id, products(id, name, brand, photo_url)")
-          .eq("set_id", id),
+          .maybeSingle(),
+        fetchSetProducts([id]),
       ]);
 
       if (setRes.error || !setRes.data) {
@@ -90,14 +94,11 @@ const PublicSetView = () => {
 
       const setData: SetData = setRes.data;
       setSet(setData);
-      setProducts(
-        ((prodRes.data ?? []) as any[]).map((r) => r.products).filter(Boolean)
-      );
+      setProducts(prodRes.map((r) => ({ id: r.product_id, name: r.name, brand: r.brand, photo_url: r.photo_url })));
 
       // Update OG meta for social sharing
-      const ogDescription = setData.occasion
-        ? `${setData.occasion} · ${(prodRes.data ?? []).length} products`
-        : `${(prodRes.data ?? []).length} products`;
+      const count = tn(prodRes.length, "{n} produto", "{n} produtos");
+      const ogDescription = setData.occasion ? `${setData.occasion} · ${count}` : count;
       setOgMeta(`${setData.name} — IGLU`, ogDescription, setData.photo_url);
 
       setLoading(false);
@@ -122,18 +123,21 @@ const PublicSetView = () => {
     return (
       <div className="min-h-dvh flex flex-col items-center justify-center bg-background px-6 text-center">
         <Globe className="w-12 h-12 text-muted-foreground mb-4" />
-        <h1 className="text-xl font-bold text-foreground mb-2">Set not found</h1>
+        <h1 className="text-xl font-bold text-foreground mb-2">{t("SET não encontrado")}</h1>
         <p className="text-muted-foreground text-sm">
-          This set is private or doesn't exist.
+          {t("Este SET é privado ou não existe mais.")}
         </p>
       </div>
     );
   }
 
   return (
-    <div className="min-h-dvh bg-background">
+    <div className={`min-h-dvh bg-background safe-top ${user ? "pb-nav" : ""}`}>
       {/* Brand header */}
-      <div className="w-full flex justify-center py-3 border-b border-border bg-background">
+      <div className="relative w-full flex justify-center items-center min-h-[52px] py-3 border-b border-border bg-background">
+        <div className="absolute right-3 top-1">
+          {set && <ModerationMenu authorId={set.user_id} setId={set.id} onBlocked={() => window.location.assign("/sets")} />}
+        </div>
         <img
           src={igluLogo}
           alt="IGLU"
@@ -156,7 +160,7 @@ const PublicSetView = () => {
         <div>
           <div className="flex items-center gap-1.5 mb-1">
             <Globe className="w-3.5 h-3.5 text-primary" />
-            <span className="text-xs text-primary font-medium">Set público</span>
+            <span className="text-xs text-primary font-medium">{t("Set público")}</span>
           </div>
           <h1 className="text-2xl font-bold text-foreground">{set?.name}</h1>
           {set?.occasion && (
@@ -165,14 +169,14 @@ const PublicSetView = () => {
         </div>
         <Button variant="outline" size="sm" className="rounded-full gap-1.5 shrink-0 mt-1" onClick={handleShare}>
           <Share2 className="w-3.5 h-3.5" />
-          Compartilhar
+          {t("Compartilhar")}
         </Button>
       </div>
 
       {/* Products */}
       <div className="max-w-lg mx-auto px-4 pb-12">
         <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3">
-          {products.length} produto{products.length !== 1 ? "s" : ""}
+          {tn(products.length, "{n} produto", "{n} produtos")}
         </p>
         <div className="space-y-2">
           {products.map((p) => (
@@ -197,7 +201,7 @@ const PublicSetView = () => {
 
         {/* IGLU branding footer */}
         <div className="mt-10 flex flex-col items-center gap-2">
-          <p className="text-xs text-muted-foreground">Criado com</p>
+          <p className="text-xs text-muted-foreground">{t("Criado com")}</p>
           <img
             src={igluLogo}
             alt="IGLU"
@@ -205,8 +209,13 @@ const PublicSetView = () => {
             style={{ filter: "brightness(0) saturate(100%) invert(10%) sepia(8%) saturate(800%) hue-rotate(340deg) brightness(90%) contrast(90%)" }}
           />
           <p className="text-xs text-muted-foreground text-center max-w-[200px]">
-            Organize sua coleção de beleza, monte looks e compartilhe.
+            {t("Organize sua coleção de beleza, monte looks e compartilhe.")}
           </p>
+          {!user && (
+            <Link to="/auth?signup=1" className="mt-3 font-body text-[14px] font-semibold text-foreground underline underline-offset-4">
+              {t("Criar minha conta")}
+            </Link>
+          )}
         </div>
       </div>
     </div>

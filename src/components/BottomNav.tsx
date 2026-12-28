@@ -1,21 +1,22 @@
 import { useLocation, useNavigate } from "react-router-dom";
+import { useAuth } from "@/hooks/useAuth";
 import { BookOpen, Layers, Clock, User, Sparkles } from "lucide-react";
+import { t } from "@/lib/i18n";
 
 const tabs = [
-  { path: "/library", label: "Biblioteca", icon: BookOpen },
-  { path: "/sets", label: "SETs", icon: Layers },
-  { path: "/review", label: "Review", icon: Sparkles },
-  { path: "/history", label: "Histórico", icon: Clock },
-  { path: "/profile", label: "Perfil", icon: User },
+  { path: "/library", label: t("Biblioteca"), icon: BookOpen },
+  { path: "/sets", label: t("SETs"), icon: Layers },
+  { path: "/review", label: t("Review"), icon: Sparkles },
+  { path: "/history", label: t("Histórico"), icon: Clock },
+  { path: "/profile", label: t("Perfil"), icon: User },
 ];
 
 const prefetchedRoutes = new Set<string>();
 const routeModules: Record<string, () => Promise<unknown>> = {
-  "/library": () => import("@/pages/Library"),
   "/sets": () => import("@/pages/Sets"),
   "/review": () => import("@/pages/ProductReview"),
   "/history": () => import("@/pages/History"),
-  "/profile": () => import("@/pages/Profile"),
+  "/profile": () => import("@/pages/UserProfile"),
 };
 
 const prefetchRoute = (path: string) => {
@@ -27,6 +28,7 @@ const prefetchRoute = (path: string) => {
 const BottomNav = () => {
   const location = useLocation();
   const navigate = useNavigate();
+  const { user } = useAuth();
 
   return (
     <nav
@@ -41,12 +43,12 @@ const BottomNav = () => {
       <div
         className="flex items-center justify-around px-2"
         style={{
-          height: "72px",
-          paddingBottom: "env(safe-area-inset-bottom)",
+          height: "calc(72px + var(--sab))",
+          paddingBottom: "var(--sab)",
         }}
       >
         {tabs.map(({ path, label, icon: Icon }) => {
-          const isActive = location.pathname === path;
+          const isActive = location.pathname === path || (path === "/profile" && location.pathname === `/user/${user?.id}`);
           return (
             <button
               key={path}

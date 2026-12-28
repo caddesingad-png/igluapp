@@ -1,40 +1,27 @@
-const DEFAULT_TTL = 5 * 60 * 1000; // 5 minutes
-
-interface CacheEntry<T> {
-  data: T;
-  timestamp: number;
-  ttl: number;
-}
+/** Cópia local para abrir rápido e funcionar sem internet. Os dados novos sempre vêm em seguida da rede. */
+const PREFIX = "cache:";
 
 export function getCached<T>(key: string): T | null {
   try {
-    const raw = localStorage.getItem(`cache:${key}`);
-    if (!raw) return null;
-    const entry: CacheEntry<T> = JSON.parse(raw);
-    if (Date.now() - entry.timestamp > entry.ttl) {
-      localStorage.removeItem(`cache:${key}`);
-      return null;
-    }
-    return entry.data;
+    const raw = localStorage.getItem(PREFIX + key);
+    return raw ? (JSON.parse(raw).data as T) : null;
   } catch {
     return null;
   }
 }
 
-export function setCache<T>(key: string, data: T, ttl = DEFAULT_TTL): void {
+export function setCache<T>(key: string, data: T): void {
   try {
-    const entry: CacheEntry<T> = { data, timestamp: Date.now(), ttl };
-    localStorage.setItem(`cache:${key}`, JSON.stringify(entry));
+    localStorage.setItem(PREFIX + key, JSON.stringify({ data, timestamp: Date.now() }));
   } catch {
-    // quota exceeded — silently fail
+    // sem espaço: segue sem cache
   }
 }
 
-export function clearCache(prefix?: string): void {
-  const keys: string[] = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const k = localStorage.key(i);
-    if (k?.startsWith(`cache:${prefix ?? ""}`)) keys.push(k);
-  }
-  keys.forEach((k) => localStorage.removeItem(k));
+/** Limpa tudo o que é pessoal ao sair, para a próxima pessoa no aparelho não ver nada. */
+export async function clearPrivateData(): Promise<void> {
+  try {
+    Object.keys(localStorage).filter((k) => k.startsWith(PREFIX) || k === "iglu-currency").forEach((k) => localStorage.removeItem(k));
+  } catch { /* armazenamento bloqueado */ }
+  if ("caches" in window) await caches.delete("supabase-api").catch(() => false);
 }

@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { AlertCircle } from "lucide-react";
 import igluLogo from "@/assets/iglu-logo.svg";
+import { t } from "@/lib/i18n";
 
 type State =
   | { status: "loading" }
@@ -28,16 +29,16 @@ const AuthCallback = () => {
       if (errorParam || errorCode) {
         const code = (errorCode || errorParam || "").toLowerCase();
         const desc = (errorDescription || "").toLowerCase();
-        let title = "Não foi possível confirmar";
-        let message = "O link de confirmação é inválido ou já foi usado.";
-        let cta: "login" | "forgot" = "login";
+        let title = t("Não foi possível confirmar");
+        let message = t("O link de confirmação é inválido ou já foi usado.");
+        const cta = "login" as const;
 
         if (code.includes("otp_expired") || desc.includes("expired")) {
-          title = "Link expirado";
-          message = "Este link de confirmação expirou. Solicite um novo para continuar.";
+          title = t("Link expirado");
+          message = t("Este link de confirmação expirou. Solicite um novo para continuar.");
         } else if (code.includes("access_denied")) {
-          title = "Acesso negado";
-          message = "Você cancelou ou o provedor recusou o acesso.";
+          title = t("Acesso negado");
+          message = t("Você cancelou ou o provedor recusou o acesso.");
         }
 
         if (!cancelled) setState({ status: "error", title, message, cta });
@@ -49,7 +50,7 @@ const AuthCallback = () => {
 
       try {
         if (hasCode) {
-          const { error } = await supabase.auth.exchangeCodeForSession(window.location.href);
+          const { error } = await supabase.auth.exchangeCodeForSession(url.searchParams.get("code")!);
           if (error) throw error;
         } else if (!hasHashToken) {
           // Veio sem nada — pode ser que o detectSessionInUrl já tenha processado.
@@ -59,8 +60,8 @@ const AuthCallback = () => {
             if (!cancelled)
               setState({
                 status: "error",
-                title: "Link inválido",
-                message: "Não conseguimos validar este link. Tente entrar normalmente.",
+                title: t("Link inválido"),
+                message: t("Não conseguimos validar este link. Tente entrar normalmente."),
                 cta: "login",
               });
             return;
@@ -95,26 +96,25 @@ const AuthCallback = () => {
 
         if (sessionReady) {
           // Limpa a URL e vai pra biblioteca
-          window.history.replaceState({}, "", "/library");
           navigate("/library", { replace: true });
         } else {
           setState({
             status: "error",
-            title: "Tempo esgotado",
-            message: "Demoramos demais para validar seu login. Tente novamente.",
+            title: t("Tempo esgotado"),
+            message: t("Demoramos demais para validar seu login. Tente novamente."),
             cta: "login",
           });
         }
       } catch (err: any) {
         const msg = (err?.message || "").toLowerCase();
-        let title = "Não foi possível confirmar";
-        let message = err?.message || "Tente novamente.";
+        let title = t("Não foi possível confirmar");
+        let message = t("Algo deu errado. Tente novamente.");
         if (msg.includes("expired")) {
-          title = "Link expirado";
-          message = "Este link expirou. Solicite um novo.";
+          title = t("Link expirado");
+          message = t("Este link expirou. Solicite um novo.");
         } else if (msg.includes("already") || msg.includes("used")) {
-          title = "Link já utilizado";
-          message = "Este link já foi usado. Faça login normalmente.";
+          title = t("Link já utilizado");
+          message = t("Este link já foi usado. Faça login normalmente.");
         }
         if (!cancelled)
           setState({ status: "error", title, message, cta: "login" });
@@ -128,7 +128,7 @@ const AuthCallback = () => {
   }, [navigate]);
 
   return (
-    <div className="min-h-dvh flex flex-col items-center justify-center px-6 bg-background safe-top safe-bottom safe-x">
+    <div className="min-h-dvh flex flex-col items-center justify-center bg-background screen-pad">
       <div className="w-full max-w-sm animate-fade-in text-center">
         <img
           src={igluLogo}
@@ -144,7 +144,7 @@ const AuthCallback = () => {
           <>
             <div className="w-14 h-14 rounded-full glass-panel shadow-soft mx-auto mb-6 flex items-center justify-center animate-breathe" />
             <p className="font-body text-[14px] text-muted-foreground">
-              Confirmando seu acesso...
+              {t("Confirmando seu acesso...")}
             </p>
           </>
         )}
@@ -163,16 +163,16 @@ const AuthCallback = () => {
             <div className="flex flex-col gap-2.5">
               {state.cta === "forgot" ? (
                 <Link to="/forgot-password">
-                  <Button className="w-full">Solicitar novo link</Button>
+                  <Button className="w-full">{t("Solicitar novo link")}</Button>
                 </Link>
               ) : (
                 <Link to="/auth">
-                  <Button className="w-full">Voltar para o login</Button>
+                  <Button className="w-full">{t("Voltar para o login")}</Button>
                 </Link>
               )}
               <Link to="/forgot-password">
                 <Button variant="ghost" className="w-full">
-                  Esqueci minha senha
+                  {t("Esqueci minha senha")}
                 </Button>
               </Link>
             </div>

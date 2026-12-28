@@ -1,4 +1,10 @@
 import { useState, useRef } from "react";
+import { Flag } from "lucide-react";
+import ReportDialog from "@/components/ReportDialog";
+import { useAiConsent } from "@/hooks/useAiConsent";
+import { blobToBase64, errorMessage, invokeFunction } from "@/lib/api";
+import { getCurrency } from "@/lib/currency";
+import { language, t } from "@/lib/i18n";
 import { Camera, Plus, Star, ThumbsUp, ThumbsDown, Loader2, Sparkles, Search, ShieldCheck, AlertTriangle, XCircle } from "lucide-react";
 import igluLogo from "@/assets/iglu-logo.svg";
 import { Button } from "@/components/ui/button";
@@ -21,17 +27,17 @@ interface ReviewResult {
 
 const RECOMMENDATION_CONFIG = {
   vale_a_pena: {
-    label: "Vale a pena!",
+    label: t("Vale a pena!"),
     icon: ShieldCheck,
     className: "bg-[hsl(var(--status-green))]/10 text-[hsl(var(--status-green))] border-[hsl(var(--status-green))]/20",
   },
   ja_tem_similar: {
-    label: "Você já tem similar",
+    label: t("Você já tem similar"),
     icon: AlertTriangle,
     className: "bg-[hsl(var(--status-yellow))]/10 text-[hsl(var(--status-yellow))] border-[hsl(var(--status-yellow))]/20",
   },
   considere_alternativas: {
-    label: "Considere alternativas",
+    label: t("Considere alternativas"),
     icon: XCircle,
     className: "bg-[hsl(var(--status-red))]/10 text-[hsl(var(--status-red))] border-[hsl(var(--status-red))]/20",
   },
@@ -46,9 +52,9 @@ const StarRating = ({ rating }: { rating: number }) => {
         key={i}
         className="w-5 h-5"
         fill={fill > 0 ? "hsl(var(--primary))" : "none"}
+        fillOpacity={fill === 0.5 ? 0.45 : 1}
         stroke="hsl(var(--primary))"
         strokeWidth={1.5}
-        style={fill === 0.5 ? { clipPath: "inset(0 50% 0 0)" } : undefined}
       />
     );
   }
@@ -71,42 +77,41 @@ const ProductReview = () => {
   const [identifying, setIdentifying] = useState(false);
   const [review, setReview] = useState<ReviewResult | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
-  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [reporting, setReporting] = useState(false);
+  const { askConsent, consentDialog } = useAiConsent();
 
   const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const compressed = await compressImage(file);
-    setPhotoFile(compressed);
-    const reader = new FileReader();
-    reader.onloadend = () => setPhotoPreview(reader.result as string);
-    reader.readAsDataURL(compressed);
+    e.target.value = ""; // permite escolher a mesma foto de novo
+    let compressed: File;
+    try {
+      compressed = await compressImage(file, { jpeg: true });
+    } catch {
+      toast.error(t("Não foi possível abrir esta foto. Tente uma imagem JPG ou PNG."));
+      return;
+    }
+    if (photoPreview) URL.revokeObjectURL(photoPreview);
+    setPhotoPreview(URL.createObjectURL(compressed));
+    if (!(await askConsent())) return;
 
-    // Auto-identify
     setIdentifying(true);
     try {
-      const base64 = await new Promise<string>((resolve) => {
-        const r = new FileReader();
-        r.onloadend = () => resolve((r.result as string).split(",")[1]);
-        r.readAsDataURL(compressed);
+      const data = await invokeFunction<{ name?: string; brand?: string }>("identify-product", {
+        imageBase64: await blobToBase64(compressed),
       });
-
-      const { data, error } = await supabase.functions.invoke("identify-product", {
-        body: { imageBase64: base64 },
-      });
-      if (error) throw error;
       if (data?.name) setProductName(data.name);
       if (data?.brand) setProductBrand(data.brand);
-      toast.success("Produto identificado pela foto! ✨");
+      toast.success(t("Produto identificado pela foto! ✨"));
     } catch {
-      toast.error("Não foi possível identificar. Digite o nome manualmente.");
+      toast.error(t("Não foi possível identificar. Digite o nome manualmente."));
     } finally {
       setIdentifying(false);
     }
   };
 
   const handleReview = async () => {
-    if (!productName.trim() || !user) return;
+    if (!productName.trim() || !user || !(await askConsent())) return;
     setLoading(true);
     setReview(null);
 
@@ -123,19 +128,16 @@ const ProductReview = () => {
         price: p.purchase_price,
       }));
 
-      const { data, error } = await supabase.functions.invoke("review-product", {
-        body: {
-          productName: productName.trim(),
-          productBrand: productBrand.trim() || undefined,
-          userProducts,
-        },
+      const data = await invokeFunction<ReviewResult>("review-product", {
+        productName: productName.trim(),
+        productBrand: productBrand.trim() || undefined,
+        userProducts,
+        language,
+        currency: getCurrency(),
       });
-
-      if (error) throw error;
-      if (data?.error) throw new Error(data.error);
-      setReview(data as ReviewResult);
+      setReview({ ...data, pros: data.pros ?? [], cons: data.cons ?? [], rating: Math.min(5, Math.max(1, Number(data.rating) || 3)) });
     } catch (err: any) {
-      toast.error(err?.message || "Erro ao consultar review");
+      toast.error(err?.message || errorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -145,7 +147,8 @@ const ProductReview = () => {
 
   return (
     <div className="min-h-dvh bg-background screen-enter">
-      <header className="sticky top-0 z-40 glass-header " style={{ height: "calc(56px + env(safe-area-inset-top))", paddingTop: "env(safe-area-inset-top)" }}>
+      {consentDialog}
+      <header className="sticky top-0 z-40 glass-header " style={{ height: "calc(56px + var(--sat))", paddingTop: "var(--sat)" }}>
         <div className="flex items-center max-w-lg mx-auto px-6 h-full">
           <img
             src={igluLogo}
@@ -159,9 +162,9 @@ const ProductReview = () => {
       <div className="max-w-lg mx-auto px-6 pt-6 pb-nav">
         {/* Input Section */}
         <div className="space-y-4">
-          <h1 className="font-heading text-xl font-semibold text-foreground">Consultar Produto</h1>
+          <h1 className="font-heading text-xl font-semibold text-foreground">{t("Consultar Produto")}</h1>
           <p className="font-body text-sm text-muted-foreground">
-            Digite o nome do produto ou tire uma foto para receber uma review com opiniões públicas e comparação com seus produtos.
+            {t("Digite o nome do produto ou tire uma foto para receber uma análise feita por inteligência artificial e uma comparação com seus produtos.")}
           </p>
 
           {/* Photo buttons */}
@@ -170,13 +173,17 @@ const ProductReview = () => {
 
           {photoPreview ? (
             <div className="flex items-center gap-3">
+              <button type="button" aria-label={t("Remover foto")} onClick={() => { URL.revokeObjectURL(photoPreview); setPhotoPreview(null); }}
+                className="order-last ml-auto w-11 h-11 flex items-center justify-center text-muted-foreground">
+                <XCircle className="w-5 h-5" strokeWidth={1.5} />
+              </button>
               <div className="max-w-[120px] rounded-xl overflow-hidden border border-border flex-shrink-0">
-                <img src={photoPreview} alt="Preview" className="w-full h-auto block" />
+                <img src={photoPreview} alt={t("Foto")} className="w-full h-auto block" />
               </div>
               {identifying && (
                 <div className="flex items-center gap-2 text-primary font-body text-sm">
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  Identificando produto…
+                  {t("Identificando produto…")}
                 </div>
               )}
             </div>
@@ -188,7 +195,7 @@ const ProductReview = () => {
                 className="flex-1 h-16 rounded-xl border border-dashed border-border flex items-center justify-center gap-2 text-muted-foreground hover:border-foreground/30 transition-colors"
               >
                 <Camera className="w-5 h-5" strokeWidth={1.5} />
-                <span className="font-body text-[11px] uppercase tracking-[0.08em]">Câmera</span>
+                <span className="font-body text-[11px] uppercase tracking-[0.08em]">{t("Câmera")}</span>
               </button>
               <button
                 type="button"
@@ -196,15 +203,15 @@ const ProductReview = () => {
                 className="flex-1 h-16 rounded-xl border border-dashed border-border flex items-center justify-center gap-2 text-muted-foreground hover:border-foreground/30 transition-colors"
               >
                 <Plus className="w-5 h-5" strokeWidth={1.5} />
-                <span className="font-body text-[11px] uppercase tracking-[0.08em]">Galeria</span>
+                <span className="font-body text-[11px] uppercase tracking-[0.08em]">{t("Galeria")}</span>
               </button>
             </div>
           )}
 
           <div>
-            <label className="label-overline block mb-2">Nome do Produto</label>
+            <label className="label-overline block mb-2">{t("Nome do Produto")}</label>
             <Input
-              placeholder="e.g. Ruby Woo"
+              placeholder={t("ex: Ruby Woo")}
               value={productName}
               onChange={(e) => setProductName(e.target.value)}
               maxLength={100}
@@ -212,9 +219,9 @@ const ProductReview = () => {
           </div>
 
           <div>
-            <label className="label-overline block mb-2">Marca (opcional)</label>
+            <label className="label-overline block mb-2">{t("Marca (opcional)")}</label>
             <Input
-              placeholder="e.g. MAC Cosmetics"
+              placeholder={t("ex: MAC Cosmetics")}
               value={productBrand}
               onChange={(e) => setProductBrand(e.target.value)}
               maxLength={100}
@@ -229,12 +236,12 @@ const ProductReview = () => {
             {loading ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                Consultando review…
+                {t("Consultando review…")}
               </>
             ) : (
               <>
                 <Search className="w-4 h-4" />
-                Consultar Review
+                {t("Consultar Review")}
               </>
             )}
           </Button>
@@ -274,13 +281,13 @@ const ProductReview = () => {
 
             {/* Summary */}
             <div className="rounded-xl border border-border bg-card p-5">
-              <h3 className="label-overline mb-2">Sobre o Produto</h3>
+              <h3 className="label-overline mb-2">{t("Sobre o Produto")}</h3>
               <p className="font-body text-sm text-foreground leading-relaxed">{review.summary}</p>
             </div>
 
             {/* Public Opinion */}
             <div className="rounded-xl border border-border bg-card p-5">
-              <h3 className="label-overline mb-2">O que dizem na internet</h3>
+              <h3 className="label-overline mb-2">{t("Reputação do produto")}</h3>
               <p className="font-body text-sm text-foreground leading-relaxed">{review.public_opinion}</p>
             </div>
 
@@ -289,7 +296,7 @@ const ProductReview = () => {
               <div className="rounded-xl border border-border bg-card p-4">
                 <div className="flex items-center gap-1.5 mb-3">
                   <ThumbsUp className="w-4 h-4 text-[hsl(var(--status-green))]" />
-                  <span className="label-overline">Prós</span>
+                  <span className="label-overline">{t("Prós")}</span>
                 </div>
                 <ul className="space-y-2">
                   {review.pros.map((pro, i) => (
@@ -303,7 +310,7 @@ const ProductReview = () => {
               <div className="rounded-xl border border-border bg-card p-4">
                 <div className="flex items-center gap-1.5 mb-3">
                   <ThumbsDown className="w-4 h-4 text-[hsl(var(--status-red))]" />
-                  <span className="label-overline">Contras</span>
+                  <span className="label-overline">{t("Contras")}</span>
                 </div>
                 <ul className="space-y-2">
                   {review.cons.map((con, i) => (
@@ -318,9 +325,19 @@ const ProductReview = () => {
 
             {/* Comparison */}
             <div className="rounded-xl border border-border bg-card p-5">
-              <h3 className="label-overline mb-2">Comparação com seus produtos</h3>
+              <h3 className="label-overline mb-2">{t("Comparação com seus produtos")}</h3>
               <p className="font-body text-sm text-foreground leading-relaxed">{review.comparison_verdict}</p>
             </div>
+
+            <div className="flex items-start justify-between gap-3 px-1">
+              <p className="font-body text-[12px] text-muted-foreground leading-relaxed">
+                {t("Texto gerado por inteligência artificial. Pode conter erros e não substitui a opinião de profissionais.")}
+              </p>
+              <button type="button" onClick={() => setReporting(true)} className="shrink-0 min-h-[44px] flex items-center gap-1.5 font-body text-[12px] text-muted-foreground underline underline-offset-2">
+                <Flag className="w-3.5 h-3.5" />{" "}{t("Denunciar")}
+              </button>
+            </div>
+            <ReportDialog open={reporting} onOpenChange={setReporting} targetType="ai" context={`${productName} | ${review.summary} ${review.recommendation_text}`} />
           </div>
         )}
       </div>

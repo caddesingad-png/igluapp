@@ -3,8 +3,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 const SkeletonProductDetail = () => (
   <div className="min-h-dvh bg-background">
     {/* Header */}
-    <header className="sticky top-0 z-40 glass-header safe-top px-4 py-3">
-      <div className="flex items-center justify-between max-w-lg mx-auto">
+    <header className="sticky top-0 z-40 glass-header safe-top">
+      <div className="flex items-center justify-between max-w-lg mx-auto px-4 h-14">
         <Skeleton className="w-8 h-8 rounded-md" />
         <div className="flex gap-1">
           <Skeleton className="w-8 h-8 rounded-md" />
